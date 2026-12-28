@@ -16,7 +16,7 @@ const SAFE_SECONDS = 12;
 const BIRDS_AFTER = 45;
 const BIG_DOGS_AFTER = 80;
 
-type Keys = Record<'W' | 'A' | 'S' | 'D' | 'SPACE' | 'ENTER' | 'M', Phaser.Input.Keyboard.Key>;
+type Keys = Record<'W' | 'A' | 'S' | 'D' | 'SPACE' | 'ENTER' | 'M' | 'P' | 'ESC', Phaser.Input.Keyboard.Key>;
 
 interface IconButton {
   g: Phaser.GameObjects.Graphics;
@@ -61,6 +61,12 @@ export class GameScene extends Phaser.Scene {
   private hud!: Phaser.GameObjects.Text;
   private banner?: Phaser.GameObjects.Text;
   private buttons: IconButton[] = [];
+  private muteButton?: IconButton;
+  private pauseButton?: IconButton;
+  private pauseObjects: Phaser.GameObjects.GameObject[] = [];
+  private paused = false;
+  /** True if the current touch began on a button, so it should not steer the dog. */
+  private dragStartedOnButton = false;
 
   private pickups: Pickup[] = [];
   private enemies: Enemy[] = [];
@@ -92,10 +98,26 @@ export class GameScene extends Phaser.Scene {
     this.input.off('pointerdown');
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       const button = this.buttonAt(pointer);
+      this.dragStartedOnButton = button !== undefined;
       if (button) button.tap();
+      else if (this.paused) this.setPaused(false);
       else this.pointerPressed = true;
     });
     this.buttons = [];
+    this.pauseObjects = [];
+    this.paused = false;
+    this.dragStartedOnButton = false;
+
+    // Pause automatically when the game loses focus or goes to the background.
+    const pauseIfPlaying = (): void => {
+      if (!this.over && !this.paused) this.setPaused(true);
+    };
+    this.game.events.on('blur', pauseIfPlaying);
+    this.game.events.on('hidden', pauseIfPlaying);
+    this.events.once('shutdown', () => {
+      this.game.events.off('blur', pauseIfPlaying);
+      this.game.events.off('hidden', pauseIfPlaying);
+    });
 
     this.cameras.main.setBackgroundColor('#8fd3f4');
     this.clouds = this.add.tileSprite(0, 0, this.viewWidth, 220, 'cloud').setOrigin(0).setDepth(0);
@@ -121,7 +143,7 @@ export class GameScene extends Phaser.Scene {
 
     const kb = this.input.keyboard!;
     this.cursors = kb.createCursorKeys();
-    this.keys = kb.addKeys('W,A,S,D,SPACE,ENTER,M') as Keys;
+    this.keys = kb.addKeys('W,A,S,D,SPACE,ENTER,M,P,ESC') as Keys;
 
     audio.playMusic();
     audio.startRotor();
@@ -129,6 +151,11 @@ export class GameScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     const dt = Math.min(delta, 50) / 1000;
+
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.toggleMute();
+    const pauseKey = Phaser.Input.Keyboard.JustDown(this.keys.P) || Phaser.Input.Keyboard.JustDown(this.keys.ESC);
+    if (pauseKey && !this.over) this.setPaused(!this.paused);
+    if (this.paused) return;
 
     if (this.over) {
       this.updateGameOver();
@@ -145,7 +172,6 @@ export class GameScene extends Phaser.Scene {
     this.dog.update(dt, this.readInput());
     audio.setRotor(this.dog.motion);
     audio.setIntensity(this.difficulty);
-    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.toggleMute();
 
     this.distanceToSpawn -= speed * dt;
     if (this.distanceToSpawn <= 0) {
@@ -172,6 +198,10 @@ export class GameScene extends Phaser.Scene {
     this.groundTiles.setSize(w, HEIGHT - GROUND_Y);
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
+    for (const o of this.pauseObjects) {
+      if (o instanceof Phaser.GameObjects.Rectangle) o.setSize(w, HEIGHT);
+      else (o as Phaser.GameObjects.Text).setX(w / 2);
+    }
     for (const b of this.buttons) b.g.setX(this.buttonX(b.slot));
   }
 
@@ -189,14 +219,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private createButtons(): void {
-    // Slot 0: sound on/off. Slot 1: fullscreen (where the browser supports it).
-    const muteButton = this.addButton(0, (g) => this.drawSoundIcon(g), () => {
-      this.toggleMute();
-      muteButton.g.clear();
-      muteButton.draw(muteButton.g);
+    // Slot 0: pause. Slot 1: sound on/off. Slot 2: fullscreen (where supported).
+    this.pauseButton = this.addButton(0, (g) => this.drawPauseIcon(g), () => {
+      if (!this.over) this.setPaused(!this.paused);
     });
+    this.muteButton = this.addButton(1, (g) => this.drawSoundIcon(g), () => this.toggleMute());
     if (!document.fullscreenEnabled) return;
-    this.addButton(1, (g) => this.drawFullscreenIcon(g), () => {
+    this.addButton(2, (g) => this.drawFullscreenIcon(g), () => {
       if (this.scale.isFullscreen) {
         this.scale.stopFullscreen();
         return;
@@ -211,11 +240,54 @@ export class GameScene extends Phaser.Scene {
 
   private toggleMute(): void {
     audio.toggleMute();
-    // M pressed on the keyboard: redraw the on-screen icon too.
-    const button = this.buttons.find((b) => b.slot === 0);
-    if (button) {
-      button.g.clear();
-      button.draw(button.g);
+    this.redraw(this.muteButton);
+  }
+
+  private redraw(button?: IconButton): void {
+    if (!button) return;
+    button.g.clear();
+    button.draw(button.g);
+  }
+
+  private setPaused(paused: boolean): void {
+    if (this.over || paused === this.paused) return;
+    this.paused = paused;
+    audio.setPaused(paused);
+    this.pointerPressed = false;
+    if (paused) {
+      this.tweens.pauseAll();
+      const w = this.viewWidth;
+      const dim = this.add
+        .rectangle(0, 0, w, HEIGHT, 0x000000, 0.45)
+        .setOrigin(0)
+        .setScrollFactor(0)
+        .setDepth(190);
+      const title = this.add
+        .text(w / 2, HEIGHT / 2 - 24, 'Tauko', { fontSize: '64px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(191);
+      const hint = this.add
+        .text(w / 2, HEIGHT / 2 + 34, 'Jatka napauttamalla tai painamalla P', { fontSize: '24px', color: '#ffffff' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(191);
+      this.pauseObjects = [dim, title, hint];
+    } else {
+      this.tweens.resumeAll();
+      for (const o of this.pauseObjects) o.destroy();
+      this.pauseObjects = [];
+    }
+    this.redraw(this.pauseButton);
+  }
+
+  private drawPauseIcon(g: Phaser.GameObjects.Graphics): void {
+    g.fillStyle(0x2b1a0a, 1);
+    if (this.paused) {
+      g.fillTriangle(10, 6, 10, 34, 34, 20);
+    } else {
+      g.fillRect(10, 8, 8, 24);
+      g.fillRect(24, 8, 8, 24);
     }
   }
 
@@ -265,7 +337,7 @@ export class GameScene extends Phaser.Scene {
   private readInput(): FlyInput {
     const { cursors: cur, keys } = this;
     const pointer = this.input.activePointer;
-    if (pointer.isDown && !this.buttonAt(pointer)) {
+    if (pointer.isDown && !this.dragStartedOnButton) {
       return { x: 0, y: 0, target: { x: pointer.worldX, y: pointer.worldY } };
     }
     return {

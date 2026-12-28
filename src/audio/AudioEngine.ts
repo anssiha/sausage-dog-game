@@ -75,6 +75,8 @@ export class AudioEngine {
   private muted = false;
   private wantMusic = false;
   private wantRotor = false;
+  /** True while the game is paused: the context stays suspended. */
+  private gamePaused = false;
   private bpm = MIN_BPM;
 
   private musicTimer: number | undefined;
@@ -100,7 +102,7 @@ export class AudioEngine {
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
       if (document.hidden) void this.ctx.suspend();
-      else void this.ctx.resume();
+      else if (!this.gamePaused) void this.ctx.resume();
     });
   }
 
@@ -119,12 +121,20 @@ export class AudioEngine {
     return this.muted;
   }
 
+  /** Silences everything while the game is paused, and continues afterwards. */
+  setPaused(paused: boolean): void {
+    this.gamePaused = paused;
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend();
+    else void this.ctx.resume();
+  }
+
   // ---- Setup --------------------------------------------------------------
 
   private unlock = (): void => {
     if (!this.ctx) this.createContext();
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx || this.gamePaused) return;
     if (ctx.state === 'running') {
       this.onRunning();
     } else {
