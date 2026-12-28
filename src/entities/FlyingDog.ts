@@ -39,6 +39,9 @@ interface Point {
  * trails behind the head, so the dog gets longer by adding segments.
  */
 export class FlyingDog {
+  /** Rightmost x the head may reach. Set by the scene to match the screen width. */
+  maxX = 760;
+
   private segments: Point[] = [];
   private vx = 0;
   private vy = 0;
@@ -74,6 +77,11 @@ export class FlyingDog {
 
   get headPos(): Point {
     return this.segments[0];
+  }
+
+  /** 0..1: how fast the dog is currently moving. */
+  get motion(): number {
+    return Math.min(1, Math.hypot(this.vx, this.vy) / MAX_SPEED);
   }
 
   get segmentCount(): number {
@@ -130,7 +138,7 @@ export class FlyingDog {
 
     head.x += this.vx * dt;
     head.y += this.vy * dt;
-    head.x = Phaser.Math.Clamp(head.x, 40, 760);
+    head.x = Phaser.Math.Clamp(head.x, 40, this.maxX);
     head.y = Phaser.Math.Clamp(head.y, 40, GROUND_Y - 24);
 
     // Each segment sags a little, then is pulled back to its spacing.

@@ -1,16 +1,16 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
-import { HEIGHT, WIDTH } from './config';
+import { gameWidthFor, HEIGHT } from './config';
 
-new Phaser.Game({
+const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
   backgroundColor: '#87ceeb',
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
-    width: WIDTH,
+    width: gameWidthFor(window.innerWidth, window.innerHeight),
     height: HEIGHT,
   },
   physics: {
@@ -19,3 +19,11 @@ new Phaser.Game({
   },
   scene: [BootScene, GameScene],
 });
+
+// Keep the game area matched to the window (rotation, fullscreen, resizing).
+const fitToWindow = (): void => {
+  const width = gameWidthFor(window.innerWidth, window.innerHeight);
+  if (width !== game.scale.gameSize.width) game.scale.setGameSize(width, HEIGHT);
+};
+window.addEventListener('resize', fitToWindow);
+window.addEventListener('orientationchange', () => setTimeout(fitToWindow, 200));

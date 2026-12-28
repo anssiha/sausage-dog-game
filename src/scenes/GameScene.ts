@@ -1,14 +1,30 @@
 import Phaser from 'phaser';
-import { GROUND_Y, HEIGHT, WIDTH } from '../config';
+import { GROUND_Y, HEIGHT } from '../config';
+import { audio } from '../audio/AudioEngine';
 import { Circle, FlyingDog, FlyInput } from '../entities/FlyingDog';
 
 const START_LIVES = 3;
 const GRAVITY = 1500;
 const HIGH_SCORE_KEY = 'makkarakoira-high-score';
 /** The dog is hit if a circle overlaps an enemy by more than this fraction. */
-const FORGIVENESS = 0.85;
+const FORGIVENESS = 0.78;
+/** Seconds until the game reaches full difficulty. */
+const RAMP_SECONDS = 180;
+/** Seconds at the start with only sausages and bones, no enemies. */
+const SAFE_SECONDS = 12;
+/** When each harder enemy first appears, in seconds. */
+const BIRDS_AFTER = 45;
+const BIG_DOGS_AFTER = 80;
 
-type Keys = Record<'W' | 'A' | 'S' | 'D' | 'SPACE' | 'ENTER', Phaser.Input.Keyboard.Key>;
+type Keys = Record<'W' | 'A' | 'S' | 'D' | 'SPACE' | 'ENTER' | 'M', Phaser.Input.Keyboard.Key>;
+
+interface IconButton {
+  g: Phaser.GameObjects.Graphics;
+  /** 0 is the rightmost slot; higher slots are further left. */
+  slot: number;
+  draw: (g: Phaser.GameObjects.Graphics) => void;
+  tap: () => void;
+}
 
 interface Pickup {
   img: Phaser.GameObjects.Image;
@@ -30,6 +46,8 @@ interface Enemy {
   vy: number;
   baseY: number;
   phase: number;
+  /** True once the enemy has made its sound. */
+  sounded: boolean;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -42,6 +60,7 @@ export class GameScene extends Phaser.Scene {
   private groundTiles!: Phaser.GameObjects.TileSprite;
   private hud!: Phaser.GameObjects.Text;
   private banner?: Phaser.GameObjects.Text;
+  private buttons: IconButton[] = [];
 
   private pickups: Pickup[] = [];
   private enemies: Enemy[] = [];
@@ -65,25 +84,35 @@ export class GameScene extends Phaser.Scene {
     this.elapsed = 0;
     this.score = 0;
     this.lives = START_LIVES;
-    this.distanceToSpawn = 500;
+    this.distanceToSpawn = 700;
     this.over = false;
     this.banner = undefined;
     this.highScore = this.loadHighScore();
     this.pointerPressed = false;
     this.input.off('pointerdown');
-    this.input.on('pointerdown', () => {
-      this.pointerPressed = true;
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      const button = this.buttonAt(pointer);
+      if (button) button.tap();
+      else this.pointerPressed = true;
     });
+    this.buttons = [];
 
     this.cameras.main.setBackgroundColor('#8fd3f4');
-    this.clouds = this.add.tileSprite(0, 0, WIDTH, 220, 'cloud').setOrigin(0).setDepth(0);
-    this.houses = this.add.tileSprite(0, GROUND_Y - 200, WIDTH, 200, 'houses').setOrigin(0).setDepth(1);
+    this.clouds = this.add.tileSprite(0, 0, this.viewWidth, 220, 'cloud').setOrigin(0).setDepth(0);
+    this.houses = this.add
+      .tileSprite(0, GROUND_Y - 200, this.viewWidth, 200, 'houses')
+      .setOrigin(0)
+      .setDepth(1);
     this.groundTiles = this.add
-      .tileSprite(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y, 'ground')
+      .tileSprite(0, GROUND_Y, this.viewWidth, HEIGHT - GROUND_Y, 'ground')
       .setOrigin(0)
       .setDepth(5);
 
     this.dog = new FlyingDog(this, 260, 240);
+    this.createButtons();
+    this.onResize();
+    this.scale.on('resize', this.onResize, this);
+    this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
 
     this.hud = this.add
       .text(16, 12, '', { fontSize: '22px', color: '#2b1a0a', fontStyle: 'bold' })
@@ -92,7 +121,10 @@ export class GameScene extends Phaser.Scene {
 
     const kb = this.input.keyboard!;
     this.cursors = kb.createCursorKeys();
-    this.keys = kb.addKeys('W,A,S,D,SPACE,ENTER') as Keys;
+    this.keys = kb.addKeys('W,A,S,D,SPACE,ENTER,M') as Keys;
+
+    audio.playMusic();
+    audio.startRotor();
   }
 
   update(_time: number, delta: number): void {
@@ -111,12 +143,14 @@ export class GameScene extends Phaser.Scene {
     this.groundTiles.tilePositionX += speed * dt;
 
     this.dog.update(dt, this.readInput());
+    audio.setRotor(this.dog.motion);
+    audio.setIntensity(this.difficulty);
+    if (Phaser.Input.Keyboard.JustDown(this.keys.M)) this.toggleMute();
 
     this.distanceToSpawn -= speed * dt;
     if (this.distanceToSpawn <= 0) {
       this.spawnWave();
-      const difficulty = Math.min(1, this.elapsed / 90);
-      this.distanceToSpawn = Phaser.Math.Between(340, 640) * Phaser.Math.Linear(1, 0.62, difficulty);
+      this.distanceToSpawn = Phaser.Math.Between(400, 720) * Phaser.Math.Linear(1, 0.65, this.difficulty);
     }
 
     this.updatePickups(dt, speed);
@@ -126,14 +160,112 @@ export class GameScene extends Phaser.Scene {
     this.updateHud();
   }
 
+  /** Current width of the visible game area in game pixels. */
+  private get viewWidth(): number {
+    return this.scale.width;
+  }
+
+  private onResize(): void {
+    const w = this.viewWidth;
+    this.clouds.setSize(w, 220);
+    this.houses.setSize(w, 200);
+    this.groundTiles.setSize(w, HEIGHT - GROUND_Y);
+    this.dog.maxX = Math.max(400, w - 200);
+    this.banner?.setX(w / 2);
+    for (const b of this.buttons) b.g.setX(this.buttonX(b.slot));
+  }
+
+  private buttonX(slot: number): number {
+    return this.viewWidth - 52 - slot * 48;
+  }
+
+  private addButton(slot: number, draw: (g: Phaser.GameObjects.Graphics) => void, tap: () => void): IconButton {
+    const g = this.add.graphics().setDepth(100).setScrollFactor(0);
+    g.setPosition(this.buttonX(slot), 10);
+    draw(g);
+    const button = { g, slot, draw, tap };
+    this.buttons.push(button);
+    return button;
+  }
+
+  private createButtons(): void {
+    // Slot 0: sound on/off. Slot 1: fullscreen (where the browser supports it).
+    const muteButton = this.addButton(0, (g) => this.drawSoundIcon(g), () => {
+      this.toggleMute();
+      muteButton.g.clear();
+      muteButton.draw(muteButton.g);
+    });
+    if (!document.fullscreenEnabled) return;
+    this.addButton(1, (g) => this.drawFullscreenIcon(g), () => {
+      if (this.scale.isFullscreen) {
+        this.scale.stopFullscreen();
+        return;
+      }
+      this.scale.startFullscreen();
+      // On phones, also lock to landscape (not supported everywhere).
+      void (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })
+        .lock?.('landscape')
+        .catch(() => undefined);
+    });
+  }
+
+  private toggleMute(): void {
+    audio.toggleMute();
+    // M pressed on the keyboard: redraw the on-screen icon too.
+    const button = this.buttons.find((b) => b.slot === 0);
+    if (button) {
+      button.g.clear();
+      button.draw(button.g);
+    }
+  }
+
+  private drawSoundIcon(g: Phaser.GameObjects.Graphics): void {
+    g.fillStyle(0x2b1a0a, 1);
+    g.fillRect(5, 14, 9, 12);
+    g.fillTriangle(14, 14, 27, 5, 27, 35);
+    g.fillTriangle(14, 26, 27, 35, 14, 14);
+    if (audio.isMuted) {
+      g.lineStyle(4, 0xb02a2a, 1);
+      g.beginPath().moveTo(31, 14).lineTo(41, 26).moveTo(41, 14).lineTo(31, 26).strokePath();
+    } else {
+      g.lineStyle(3, 0x2b1a0a, 1);
+      g.beginPath().arc(27, 20, 8, -0.9, 0.9).strokePath();
+      g.beginPath().arc(27, 20, 14, -0.9, 0.9).strokePath();
+    }
+  }
+
+  /** Four corner brackets: the usual "fullscreen" icon. */
+  private drawFullscreenIcon(g: Phaser.GameObjects.Graphics): void {
+    g.lineStyle(3, 0x2b1a0a, 1);
+    for (const [x, y, dx, dy] of [[4, 4, 1, 1], [32, 4, -1, 1], [4, 32, 1, -1], [32, 32, -1, -1]]) {
+      g.beginPath();
+      g.moveTo(x + dx * 10, y);
+      g.lineTo(x, y);
+      g.lineTo(x, y + dy * 10);
+      g.strokePath();
+    }
+  }
+
+  private buttonAt(pointer: Phaser.Input.Pointer): IconButton | undefined {
+    return this.buttons.find(
+      (b) => pointer.x >= b.g.x - 4 && pointer.x <= b.g.x + 46 && pointer.y >= b.g.y - 6 && pointer.y <= b.g.y + 46,
+    );
+  }
+
+  /** 0 at the start, 1 after RAMP_SECONDS. */
+  private get difficulty(): number {
+    return Math.min(1, this.elapsed / RAMP_SECONDS);
+  }
+
+  /** Starts slow and levels off towards about 470 px/s. */
   private scrollSpeed(): number {
-    return 260 + Math.min(300, this.elapsed * 4.5);
+    return 190 + 280 * (1 - Math.exp(-this.elapsed / 150));
   }
 
   private readInput(): FlyInput {
     const { cursors: cur, keys } = this;
     const pointer = this.input.activePointer;
-    if (pointer.isDown) {
+    if (pointer.isDown && !this.buttonAt(pointer)) {
       return { x: 0, y: 0, target: { x: pointer.worldX, y: pointer.worldY } };
     }
     return {
@@ -145,23 +277,30 @@ export class GameScene extends Phaser.Scene {
   // ---- Spawning ---------------------------------------------------------
 
   private spawnWave(): void {
-    const roll = Math.random();
-    const late = this.elapsed > 20;
-    if (roll < 0.5) {
+    // At first only collectibles, then enemies become more frequent.
+    const enemyChance = Phaser.Math.Linear(0.3, 0.55, this.difficulty);
+    if (this.elapsed < SAFE_SECONDS || Math.random() > enemyChance) {
       this.spawnPickups();
-    } else if (roll < 0.72 || !late) {
-      this.spawnEnemy('cat');
-      if (Math.random() < 0.6) this.spawnPickups(WIDTH + 200, Phaser.Math.Between(120, 230));
-    } else if (roll < 0.88) {
-      this.spawnEnemy('bird');
-    } else {
-      this.spawnEnemy('bigdog');
-      if (Math.random() < 0.5) this.spawnPickups(WIDTH + 260, Phaser.Math.Between(70, 130));
+      return;
+    }
+
+    // New enemy types are introduced one at a time; cats stay the most common.
+    const kinds: EnemyKind[] = ['cat', 'cat'];
+    if (this.elapsed > BIRDS_AFTER) kinds.push('bird');
+    if (this.elapsed > BIG_DOGS_AFTER) kinds.push('bigdog');
+    const kind = Phaser.Utils.Array.GetRandom(kinds);
+
+    this.spawnEnemy(kind);
+    // Sausages placed above the danger zone reward flying high.
+    if (kind === 'cat' && Math.random() < 0.6) {
+      this.spawnPickups(this.viewWidth + 200, Phaser.Math.Between(120, 230));
+    } else if (kind === 'bigdog' && Math.random() < 0.5) {
+      this.spawnPickups(this.viewWidth + 260, Phaser.Math.Between(70, 130));
     }
   }
 
   /** A row or arc of sausages (and sometimes a bone). */
-  private spawnPickups(startX = WIDTH + 60, centreY = Phaser.Math.Between(110, 400)): void {
+  private spawnPickups(startX = this.viewWidth + 60, centreY = Phaser.Math.Between(110, 400)): void {
     const count = Phaser.Math.Between(3, 5);
     const arc = Math.random() < 0.5;
     for (let i = 0; i < count; i++) {
@@ -173,7 +312,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnEnemy(kind: EnemyKind): void {
-    const x = WIDTH + 90;
+    const x = this.viewWidth + 90;
     const enemy: Enemy = {
       img: undefined as unknown as Phaser.GameObjects.Image,
       kind,
@@ -183,10 +322,11 @@ export class GameScene extends Phaser.Scene {
       vy: 0,
       baseY: GROUND_Y + 2,
       phase: Math.random() * 6,
+      sounded: false,
     };
     if (kind === 'bird') {
       enemy.baseY = Phaser.Math.Between(90, 330);
-      enemy.extraSpeed = 150;
+      enemy.extraSpeed = Phaser.Math.Linear(90, 150, this.difficulty);
       enemy.img = this.add.image(x, enemy.baseY, 'bird').setDepth(9);
     } else {
       enemy.img = this.add.image(x, enemy.baseY, kind).setOrigin(0.5, 1).setDepth(9);
@@ -209,8 +349,10 @@ export class GameScene extends Phaser.Scene {
         if (p.kind === 'sausage') {
           this.dog.grow(1);
           this.score += 10;
+          audio.collect();
         } else {
           this.score += 25;
+          audio.bone();
         }
         this.popText(p.img.x, p.img.y, p.kind === 'sausage' ? '+10' : '+25');
         p.img.destroy();
@@ -233,6 +375,10 @@ export class GameScene extends Phaser.Scene {
       if (e.kind === 'bird') {
         e.phase += dt * 3;
         e.img.y = e.baseY + Math.sin(e.phase) * 40;
+        if (!e.sounded && e.img.x < this.viewWidth - 40) {
+          e.sounded = true;
+          audio.chirp();
+        }
       } else {
         this.updateGroundEnemy(e, dt, head.x);
       }
@@ -259,7 +405,10 @@ export class GameScene extends Phaser.Scene {
         if (e.img.x - dogX < (big ? 620 : 430)) {
           e.state = 'crouch';
           e.timer = big ? 0.75 : 0.3;
-          if (big) this.popText(e.img.x, e.img.y - 110, 'WOOF!', '#7a1d1d');
+          if (big) {
+            this.popText(e.img.x, e.img.y - 110, 'WOOF!', '#7a1d1d');
+            audio.woof();
+          }
         }
         break;
       case 'crouch':
@@ -268,9 +417,10 @@ export class GameScene extends Phaser.Scene {
         e.img.x += Math.sin(this.elapsed * 60) * 1.2;
         if (e.timer <= 0) {
           e.state = 'leap';
-          e.vy = big ? -830 : -760;
-          e.extraSpeed = big ? 90 : 130;
+          e.vy = big ? -830 : Phaser.Math.Linear(-600, -760, this.difficulty);
+          e.extraSpeed = big ? 90 : Phaser.Math.Linear(90, 130, this.difficulty);
           e.img.setScale(1, 1.1);
+          if (!big) audio.meow();
         }
         break;
       case 'leap':
@@ -311,7 +461,8 @@ export class GameScene extends Phaser.Scene {
 
   private onHit(): void {
     this.lives--;
-    this.dog.hurt(2, 1.6);
+    this.dog.hurt(2, 2);
+    audio.hurt();
     this.cameras.main.shake(180, 0.008);
     if (this.lives <= 0) this.gameOver();
   }
@@ -319,6 +470,9 @@ export class GameScene extends Phaser.Scene {
   private gameOver(): void {
     this.over = true;
     this.overAt = this.time.now;
+    audio.stopMusic();
+    audio.stopRotor();
+    audio.gameOver();
     const score = Math.floor(this.score);
     if (score > this.highScore) {
       this.highScore = score;
@@ -326,7 +480,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.banner = this.add
       .text(
-        WIDTH / 2,
+        this.viewWidth / 2,
         HEIGHT / 2,
         `Peli ohi\nPisteet: ${score}\nEnnätys: ${this.highScore}\n\nPaina välilyöntiä tai napauta`,
         { fontSize: '36px', color: '#2b1a0a', fontStyle: 'bold', align: 'center' },
