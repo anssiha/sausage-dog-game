@@ -345,6 +345,41 @@ export class AudioEngine {
     this.tone(2800, t + 0.1, 0.07, 'sine', 0.1, this.sfxBus, 2000);
   }
 
+  /** Extra life: a bright rising arpeggio. */
+  life(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const t = ctx.currentTime;
+    [72, 76, 79, 84, 88].forEach((n, i) => this.tone(mtof(n), t + i * 0.07, 0.2, 'square', 0.1, this.sfxBus));
+  }
+
+  /** Golden sausage: a short shimmer. */
+  golden(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const t = ctx.currentTime;
+    [84, 88, 91, 96, 91, 96].forEach((n, i) => this.tone(mtof(n), t + i * 0.045, 0.14, 'triangle', 0.13, this.sfxBus));
+  }
+
+  /** Seagull warning screech. */
+  gull(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const t = ctx.currentTime;
+    this.tone(1900, t, 0.3, 'sawtooth', 0.08, this.sfxBus, 1100);
+    this.tone(2300, t + 0.12, 0.28, 'sawtooth', 0.06, this.sfxBus, 1300);
+    this.noiseBurst(t, 0.25, 0.06, this.sfxBus, 'bandpass', 2500);
+  }
+
+  /** A big dog landing. */
+  thud(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const t = ctx.currentTime;
+    this.tone(110, t, 0.25, 'sine', 0.5, this.sfxBus, 35);
+    this.noiseBurst(t, 0.12, 0.18, this.sfxBus, 'lowpass', 400);
+  }
+
   gameOver(): void {
     const ctx = this.ctx;
     if (!ctx || !this.ready) return;

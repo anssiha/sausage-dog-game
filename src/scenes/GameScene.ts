@@ -1,11 +1,13 @@
 import Phaser from 'phaser';
-import { GROUND_Y, HEIGHT } from '../config';
 import { audio } from '../audio/AudioEngine';
+import { GROUND_Y, HEIGHT } from '../config';
 import { Circle, FlyingDog, FlyInput } from '../entities/FlyingDog';
+import { Scenery } from '../entities/Scenery';
+import { loadHighScore, saveHighScore } from '../storage';
 
 const START_LIVES = 3;
+const MAX_LIVES = 5;
 const GRAVITY = 1500;
-const HIGH_SCORE_KEY = 'makkarakoira-high-score';
 /** The dog is hit if a circle overlaps an enemy by more than this fraction. */
 const FORGIVENESS = 0.78;
 /** Seconds until the game reaches full difficulty. */
@@ -14,7 +16,13 @@ const RAMP_SECONDS = 180;
 const SAFE_SECONDS = 12;
 /** When each harder enemy first appears, in seconds. */
 const BIRDS_AFTER = 45;
+const GULLS_AFTER = 65;
 const BIG_DOGS_AFTER = 80;
+/** Seconds of play until the first heart appears, and the gap between hearts. */
+const FIRST_HEART_AT = 30;
+const HEART_GAP: [number, number] = [35, 50];
+
+const TEXT_STROKE = { stroke: '#ffffff', strokeThickness: 4 };
 
 type Keys = Record<'W' | 'A' | 'S' | 'D' | 'SPACE' | 'ENTER' | 'M' | 'P' | 'ESC', Phaser.Input.Keyboard.Key>;
 
@@ -26,14 +34,17 @@ interface IconButton {
   tap: () => void;
 }
 
+type PickupKind = 'sausage' | 'bone' | 'golden' | 'heart';
+
 interface Pickup {
   img: Phaser.GameObjects.Image;
-  kind: 'sausage' | 'bone';
+  kind: PickupKind;
   baseY: number;
   phase: number;
 }
 
-type EnemyKind = 'cat' | 'bigdog' | 'bird';
+type EnemyKind = 'cat' | 'bigdog' | 'bird' | 'gull';
+/** For gulls: 'crouch' is the hovering warning, 'leap' is the dive. */
 type EnemyState = 'idle' | 'crouch' | 'leap' | 'done';
 
 interface Enemy {
@@ -43,7 +54,10 @@ interface Enemy {
   timer: number;
   /** Extra leftward speed on top of the world scroll. */
   extraSpeed: number;
+  /** Vertical speed (leaps and dives). */
   vy: number;
+  /** Horizontal speed on screen during a gull's dive. */
+  dx: number;
   baseY: number;
   phase: number;
   /** True once the enemy has made its sound. */
@@ -52,12 +66,10 @@ interface Enemy {
 
 export class GameScene extends Phaser.Scene {
   private dog!: FlyingDog;
+  private scenery!: Scenery;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Keys;
 
-  private clouds!: Phaser.GameObjects.TileSprite;
-  private houses!: Phaser.GameObjects.TileSprite;
-  private groundTiles!: Phaser.GameObjects.TileSprite;
   private hud!: Phaser.GameObjects.Text;
   private banner?: Phaser.GameObjects.Text;
   private buttons: IconButton[] = [];
@@ -74,7 +86,8 @@ export class GameScene extends Phaser.Scene {
   private elapsed = 0;
   private score = 0;
   private lives = START_LIVES;
-  private distanceToSpawn = 500;
+  private nextHeartAt = FIRST_HEART_AT;
+  private distanceToSpawn = 700;
   private over = false;
   private overAt = 0;
   private highScore = 0;
@@ -90,11 +103,17 @@ export class GameScene extends Phaser.Scene {
     this.elapsed = 0;
     this.score = 0;
     this.lives = START_LIVES;
+    this.nextHeartAt = FIRST_HEART_AT;
     this.distanceToSpawn = 700;
     this.over = false;
     this.banner = undefined;
-    this.highScore = this.loadHighScore();
+    this.highScore = loadHighScore();
     this.pointerPressed = false;
+    this.buttons = [];
+    this.pauseObjects = [];
+    this.paused = false;
+    this.dragStartedOnButton = false;
+
     this.input.off('pointerdown');
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       const button = this.buttonAt(pointer);
@@ -103,10 +122,6 @@ export class GameScene extends Phaser.Scene {
       else if (this.paused) this.setPaused(false);
       else this.pointerPressed = true;
     });
-    this.buttons = [];
-    this.pauseObjects = [];
-    this.paused = false;
-    this.dragStartedOnButton = false;
 
     // Pause automatically when the game loses focus or goes to the background.
     const pauseIfPlaying = (): void => {
@@ -119,17 +134,7 @@ export class GameScene extends Phaser.Scene {
       this.game.events.off('hidden', pauseIfPlaying);
     });
 
-    this.cameras.main.setBackgroundColor('#8fd3f4');
-    this.clouds = this.add.tileSprite(0, 0, this.viewWidth, 220, 'cloud').setOrigin(0).setDepth(0);
-    this.houses = this.add
-      .tileSprite(0, GROUND_Y - 200, this.viewWidth, 200, 'houses')
-      .setOrigin(0)
-      .setDepth(1);
-    this.groundTiles = this.add
-      .tileSprite(0, GROUND_Y, this.viewWidth, HEIGHT - GROUND_Y, 'ground')
-      .setOrigin(0)
-      .setDepth(5);
-
+    this.scenery = new Scenery(this);
     this.dog = new FlyingDog(this, 260, 240);
     this.createButtons();
     this.onResize();
@@ -137,7 +142,7 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
 
     this.hud = this.add
-      .text(16, 12, '', { fontSize: '22px', color: '#2b1a0a', fontStyle: 'bold' })
+      .text(16, 12, '', { fontSize: '22px', color: '#2b1a0a', fontStyle: 'bold', ...TEXT_STROKE })
       .setScrollFactor(0)
       .setDepth(100);
 
@@ -165,9 +170,8 @@ export class GameScene extends Phaser.Scene {
     this.elapsed += dt;
     const speed = this.scrollSpeed();
 
-    this.clouds.tilePositionX += speed * 0.12 * dt;
-    this.houses.tilePositionX += speed * 0.35 * dt;
-    this.groundTiles.tilePositionX += speed * dt;
+    this.scenery.scroll(dt, speed);
+    this.scenery.setTime(this.elapsed);
 
     this.dog.update(dt, this.readInput());
     audio.setRotor(this.dog.motion);
@@ -177,6 +181,10 @@ export class GameScene extends Phaser.Scene {
     if (this.distanceToSpawn <= 0) {
       this.spawnWave();
       this.distanceToSpawn = Phaser.Math.Between(400, 720) * Phaser.Math.Linear(1, 0.65, this.difficulty);
+    }
+    if (this.elapsed >= this.nextHeartAt) {
+      if (this.lives < MAX_LIVES) this.spawnPickup('heart', this.viewWidth + 60, Phaser.Math.Between(120, 380));
+      this.nextHeartAt = this.elapsed + Phaser.Math.Between(...HEART_GAP);
     }
 
     this.updatePickups(dt, speed);
@@ -193,9 +201,7 @@ export class GameScene extends Phaser.Scene {
 
   private onResize(): void {
     const w = this.viewWidth;
-    this.clouds.setSize(w, 220);
-    this.houses.setSize(w, 200);
-    this.groundTiles.setSize(w, HEIGHT - GROUND_Y);
+    this.scenery.resize();
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
     for (const o of this.pauseObjects) {
@@ -205,13 +211,21 @@ export class GameScene extends Phaser.Scene {
     for (const b of this.buttons) b.g.setX(this.buttonX(b.slot));
   }
 
+  // ---- Buttons ------------------------------------------------------------
+
   private buttonX(slot: number): number {
     return this.viewWidth - 52 - slot * 48;
   }
 
-  private addButton(slot: number, draw: (g: Phaser.GameObjects.Graphics) => void, tap: () => void): IconButton {
+  private addButton(slot: number, drawIcon: (g: Phaser.GameObjects.Graphics) => void, tap: () => void): IconButton {
     const g = this.add.graphics().setDepth(100).setScrollFactor(0);
     g.setPosition(this.buttonX(slot), 10);
+    // A light backing keeps the icon readable by day and by night.
+    const draw = (gfx: Phaser.GameObjects.Graphics): void => {
+      gfx.fillStyle(0xffffff, 0.55);
+      gfx.fillRoundedRect(-2, 0, 44, 40, 10);
+      drawIcon(gfx);
+    };
     draw(g);
     const button = { g, slot, draw, tap };
     this.buttons.push(button);
@@ -247,38 +261,6 @@ export class GameScene extends Phaser.Scene {
     if (!button) return;
     button.g.clear();
     button.draw(button.g);
-  }
-
-  private setPaused(paused: boolean): void {
-    if (this.over || paused === this.paused) return;
-    this.paused = paused;
-    audio.setPaused(paused);
-    this.pointerPressed = false;
-    if (paused) {
-      this.tweens.pauseAll();
-      const w = this.viewWidth;
-      const dim = this.add
-        .rectangle(0, 0, w, HEIGHT, 0x000000, 0.45)
-        .setOrigin(0)
-        .setScrollFactor(0)
-        .setDepth(190);
-      const title = this.add
-        .text(w / 2, HEIGHT / 2 - 24, 'Tauko', { fontSize: '64px', color: '#ffffff', fontStyle: 'bold' })
-        .setOrigin(0.5)
-        .setScrollFactor(0)
-        .setDepth(191);
-      const hint = this.add
-        .text(w / 2, HEIGHT / 2 + 34, 'Jatka napauttamalla tai painamalla P', { fontSize: '24px', color: '#ffffff' })
-        .setOrigin(0.5)
-        .setScrollFactor(0)
-        .setDepth(191);
-      this.pauseObjects = [dim, title, hint];
-    } else {
-      this.tweens.resumeAll();
-      for (const o of this.pauseObjects) o.destroy();
-      this.pauseObjects = [];
-    }
-    this.redraw(this.pauseButton);
   }
 
   private drawPauseIcon(g: Phaser.GameObjects.Graphics): void {
@@ -324,6 +306,42 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
+  // ---- Pause ---------------------------------------------------------------
+
+  private setPaused(paused: boolean): void {
+    if (this.over || paused === this.paused) return;
+    this.paused = paused;
+    audio.setPaused(paused);
+    this.pointerPressed = false;
+    if (paused) {
+      this.tweens.pauseAll();
+      const w = this.viewWidth;
+      const dim = this.add
+        .rectangle(0, 0, w, HEIGHT, 0x000000, 0.45)
+        .setOrigin(0)
+        .setScrollFactor(0)
+        .setDepth(190);
+      const title = this.add
+        .text(w / 2, HEIGHT / 2 - 24, 'Tauko', { fontSize: '64px', color: '#ffffff', fontStyle: 'bold' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(191);
+      const hint = this.add
+        .text(w / 2, HEIGHT / 2 + 34, 'Jatka napauttamalla tai painamalla P', { fontSize: '24px', color: '#ffffff' })
+        .setOrigin(0.5)
+        .setScrollFactor(0)
+        .setDepth(191);
+      this.pauseObjects = [dim, title, hint];
+    } else {
+      this.tweens.resumeAll();
+      for (const o of this.pauseObjects) o.destroy();
+      this.pauseObjects = [];
+    }
+    this.redraw(this.pauseButton);
+  }
+
+  // ---- Difficulty and input --------------------------------------------------
+
   /** 0 at the start, 1 after RAMP_SECONDS. */
   private get difficulty(): number {
     return Math.min(1, this.elapsed / RAMP_SECONDS);
@@ -359,6 +377,7 @@ export class GameScene extends Phaser.Scene {
     // New enemy types are introduced one at a time; cats stay the most common.
     const kinds: EnemyKind[] = ['cat', 'cat'];
     if (this.elapsed > BIRDS_AFTER) kinds.push('bird');
+    if (this.elapsed > GULLS_AFTER) kinds.push('gull');
     if (this.elapsed > BIG_DOGS_AFTER) kinds.push('bigdog');
     const kind = Phaser.Utils.Array.GetRandom(kinds);
 
@@ -371,16 +390,21 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** A row or arc of sausages (and sometimes a bone). */
+  /** A row or arc of sausages, with the odd bone or golden sausage. */
   private spawnPickups(startX = this.viewWidth + 60, centreY = Phaser.Math.Between(110, 400)): void {
     const count = Phaser.Math.Between(3, 5);
     const arc = Math.random() < 0.5;
     for (let i = 0; i < count; i++) {
-      const kind = Math.random() < 0.18 ? 'bone' : 'sausage';
+      const roll = Math.random();
+      const kind: PickupKind = roll < 0.05 ? 'golden' : roll < 0.2 ? 'bone' : 'sausage';
       const y = centreY + (arc ? Math.sin((i / (count - 1)) * Math.PI) * -50 : 0);
-      const img = this.add.image(startX + i * 54, y, kind).setDepth(8);
-      this.pickups.push({ img, kind, baseY: y, phase: Math.random() * 6 });
+      this.spawnPickup(kind, startX + i * 54, y);
     }
+  }
+
+  private spawnPickup(kind: PickupKind, x: number, y: number): void {
+    const img = this.add.image(x, y, kind).setDepth(8);
+    this.pickups.push({ img, kind, baseY: y, phase: Math.random() * 6 });
   }
 
   private spawnEnemy(kind: EnemyKind): void {
@@ -392,6 +416,7 @@ export class GameScene extends Phaser.Scene {
       timer: 0,
       extraSpeed: 0,
       vy: 0,
+      dx: 0,
       baseY: GROUND_Y + 2,
       phase: Math.random() * 6,
       sounded: false,
@@ -400,6 +425,10 @@ export class GameScene extends Phaser.Scene {
       enemy.baseY = Phaser.Math.Between(90, 330);
       enemy.extraSpeed = Phaser.Math.Linear(90, 150, this.difficulty);
       enemy.img = this.add.image(x, enemy.baseY, 'bird').setDepth(9);
+    } else if (kind === 'gull') {
+      enemy.baseY = Phaser.Math.Between(70, 200);
+      enemy.extraSpeed = 70;
+      enemy.img = this.add.image(x, enemy.baseY, 'gull').setDepth(9);
     } else {
       enemy.img = this.add.image(x, enemy.baseY, kind).setOrigin(0.5, 1).setDepth(9);
     }
@@ -415,18 +444,11 @@ export class GameScene extends Phaser.Scene {
       p.phase += dt * 4;
       p.img.x -= speed * dt;
       p.img.y = p.baseY + Math.sin(p.phase) * 4;
+      if (p.kind === 'heart') p.img.setScale(1 + Math.sin(p.phase * 1.5) * 0.1);
 
       // Only the head and the first segments can grab things.
       if (this.touches(circles.slice(0, 3), { x: p.img.x, y: p.img.y, r: 18 }, 1)) {
-        if (p.kind === 'sausage') {
-          this.dog.grow(1);
-          this.score += 10;
-          audio.collect();
-        } else {
-          this.score += 25;
-          audio.bone();
-        }
-        this.popText(p.img.x, p.img.y, p.kind === 'sausage' ? '+10' : '+25');
+        this.collect(p);
         p.img.destroy();
         this.pickups.splice(i, 1);
       } else if (p.img.x < -60) {
@@ -436,13 +458,48 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private collect(p: Pickup): void {
+    const { x, y } = p.img;
+    switch (p.kind) {
+      case 'sausage':
+        this.dog.grow(1);
+        this.score += 10;
+        audio.collect();
+        this.popText(x, y, '+10');
+        this.burst(x, y, 0xd96a50, 6, 40);
+        break;
+      case 'bone':
+        this.score += 25;
+        audio.bone();
+        this.popText(x, y, '+25');
+        this.burst(x, y, 0xffffff, 8, 50);
+        break;
+      case 'golden':
+        this.dog.grow(2);
+        this.score += 50;
+        audio.golden();
+        this.popText(x, y, '+50', '#8a5a00');
+        this.burst(x, y, 0xffd54a, 14, 70);
+        break;
+      case 'heart':
+        this.lives = Math.min(MAX_LIVES, this.lives + 1);
+        audio.life();
+        this.popText(x, y, '+1 \u2665', '#c0192b');
+        this.burst(x, y, 0xe63946, 14, 70);
+        this.tweens.add({ targets: this.hud, scale: 1.25, duration: 120, yoyo: true });
+        break;
+    }
+  }
+
   private updateEnemies(dt: number, speed: number): void {
     const head = this.dog.headPos;
     const circles = this.dog.hitCircles();
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      e.img.x -= (speed + e.extraSpeed) * dt;
+      // A gull hovers in place while warning and dives in screen space.
+      const stationary = e.kind === 'gull' && e.state !== 'idle';
+      if (!stationary) e.img.x -= (speed + e.extraSpeed) * dt;
 
       if (e.kind === 'bird') {
         e.phase += dt * 3;
@@ -451,6 +508,8 @@ export class GameScene extends Phaser.Scene {
           e.sounded = true;
           audio.chirp();
         }
+      } else if (e.kind === 'gull') {
+        this.updateGull(e, dt, head);
       } else {
         this.updateGroundEnemy(e, dt, head.x);
       }
@@ -462,10 +521,49 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      if (e.img.x < -160) {
+      const gone = e.img.x < -160 || e.img.x > this.viewWidth + 500 || e.img.y > GROUND_Y + 40;
+      if (gone) {
         e.img.destroy();
         this.enemies.splice(i, 1);
       }
+    }
+  }
+
+  /** A gull glides in, hovers and flashes a warning, then dives at the dog. */
+  private updateGull(e: Enemy, dt: number, head: { x: number; y: number }): void {
+    switch (e.state) {
+      case 'idle':
+        e.phase += dt * 3;
+        e.img.y = e.baseY + Math.sin(e.phase) * 18;
+        if (e.img.x - head.x < 520 && e.img.x < this.viewWidth - 60) {
+          e.state = 'crouch';
+          e.timer = 0.7;
+          this.popText(e.img.x, e.img.y - 40, '!', '#c0192b');
+          audio.gull();
+        }
+        break;
+      case 'crouch':
+        e.timer -= dt;
+        e.img.setTint(Math.floor(this.elapsed * 20) % 2 ? 0xff8888 : 0xffffff);
+        if (e.timer <= 0) {
+          // Aim at where the dog is right now; the player can still dodge.
+          const dx = head.x - e.img.x;
+          const dy = head.y - e.img.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const dive = Phaser.Math.Linear(380, 470, this.difficulty);
+          e.dx = (dx / len) * dive;
+          e.vy = (dy / len) * dive;
+          e.img.clearTint();
+          e.img.setRotation(Math.atan2(e.vy, e.dx) - Math.PI);
+          e.state = 'leap';
+        }
+        break;
+      case 'leap':
+        e.img.x += e.dx * dt;
+        e.img.y += e.vy * dt;
+        break;
+      case 'done':
+        break;
     }
   }
 
@@ -493,6 +591,7 @@ export class GameScene extends Phaser.Scene {
           e.extraSpeed = big ? 90 : Phaser.Math.Linear(90, 130, this.difficulty);
           e.img.setScale(1, 1.1);
           if (!big) audio.meow();
+          this.burst(e.img.x, GROUND_Y, 0xc8b79a, 5, 30);
         }
         break;
       case 'leap':
@@ -503,6 +602,11 @@ export class GameScene extends Phaser.Scene {
           e.state = 'done';
           e.extraSpeed = 0;
           e.img.setScale(1, 1);
+          this.burst(e.img.x, GROUND_Y, 0xc8b79a, big ? 12 : 6, big ? 70 : 40);
+          if (big) {
+            audio.thud();
+            this.cameras.main.shake(120, 0.004);
+          }
         }
         break;
       case 'done':
@@ -518,6 +622,8 @@ export class GameScene extends Phaser.Scene {
         return { x: e.img.x, y: e.img.y - 44, r: 42 };
       case 'bird':
         return { x: e.img.x, y: e.img.y, r: 16 };
+      case 'gull':
+        return { x: e.img.x, y: e.img.y, r: 18 };
     }
   }
 
@@ -533,9 +639,12 @@ export class GameScene extends Phaser.Scene {
 
   private onHit(): void {
     this.lives--;
+    const head = this.dog.headPos;
     this.dog.hurt(2, 2);
     audio.hurt();
     this.cameras.main.shake(180, 0.008);
+    this.cameras.main.flash(150, 255, 90, 90);
+    this.burst(head.x, head.y, 0x7b4a24, 12, 90);
     if (this.lives <= 0) this.gameOver();
   }
 
@@ -546,16 +655,17 @@ export class GameScene extends Phaser.Scene {
     audio.stopRotor();
     audio.gameOver();
     const score = Math.floor(this.score);
-    if (score > this.highScore) {
+    const isRecord = score > this.highScore;
+    if (isRecord) {
       this.highScore = score;
-      this.saveHighScore(score);
+      saveHighScore(score);
     }
     this.banner = this.add
       .text(
         this.viewWidth / 2,
         HEIGHT / 2,
-        `Peli ohi\nPisteet: ${score}\nEnnätys: ${this.highScore}\n\nPaina välilyöntiä tai napauta`,
-        { fontSize: '36px', color: '#2b1a0a', fontStyle: 'bold', align: 'center' },
+        `Peli ohi\nPisteet: ${score}\n${isRecord ? 'Uusi ennätys!' : `Ennätys: ${this.highScore}`}\n\nPaina välilyöntiä tai napauta`,
+        { fontSize: '36px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE },
       )
       .setOrigin(0.5)
       .setDepth(200);
@@ -579,9 +689,11 @@ export class GameScene extends Phaser.Scene {
     this.hud.setText(`${hearts}   Pisteet: ${Math.floor(this.score)}   Pituus: ${cm} cm`);
   }
 
+  // ---- Effects ----------------------------------------------------------------
+
   private popText(x: number, y: number, text: string, color = '#2b1a0a'): void {
     const t = this.add
-      .text(x, y, text, { fontSize: '22px', color, fontStyle: 'bold' })
+      .text(x, y, text, { fontSize: '22px', color, fontStyle: 'bold', ...TEXT_STROKE })
       .setOrigin(0.5)
       .setDepth(50);
     this.tweens.add({
@@ -593,19 +705,21 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private loadHighScore(): number {
-    try {
-      return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  private saveHighScore(value: number): void {
-    try {
-      localStorage.setItem(HIGH_SCORE_KEY, String(value));
-    } catch {
-      // Storage can be unavailable (private mode); the score is just not kept.
+  /** A small puff of particles flying outwards and fading. */
+  private burst(x: number, y: number, color: number, count: number, spread: number): void {
+    for (let i = 0; i < count; i++) {
+      const dot = this.add.circle(x, y, Phaser.Math.Between(2, 5), color).setDepth(30);
+      const angle = Math.random() * Math.PI * 2;
+      const distance = spread * (0.4 + Math.random() * 0.6);
+      this.tweens.add({
+        targets: dot,
+        x: x + Math.cos(angle) * distance,
+        y: y + Math.sin(angle) * distance,
+        alpha: 0,
+        scale: 0.3,
+        duration: Phaser.Math.Between(300, 550),
+        onComplete: () => dot.destroy(),
+      });
     }
   }
 }

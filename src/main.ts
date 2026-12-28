@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
+import { MenuScene } from './scenes/MenuScene';
 import { gameWidthFor, HEIGHT } from './config';
 import { setUpUpdates } from './pwa';
 
@@ -18,8 +19,11 @@ const game = new Phaser.Game({
     default: 'arcade',
     arcade: { gravity: { x: 0, y: 0 }, debug: false },
   },
-  scene: [BootScene, GameScene],
+  scene: [BootScene, MenuScene, GameScene],
 });
+
+// Handy for debugging in the browser console; not included in production builds.
+if (import.meta.env.DEV) (window as unknown as { __game: Phaser.Game }).__game = game;
 
 // Keep the game area matched to the window (rotation, fullscreen, resizing).
 const fitToWindow = (): void => {

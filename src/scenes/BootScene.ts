@@ -63,6 +63,46 @@ export class BootScene extends Phaser.Scene {
       g.fillStyle(0x111111, 1).fillCircle(9, 9, 1.5);
     });
 
+    make('heart', 40, 36, () => {
+      g.fillStyle(0xe63946, 1);
+      g.fillCircle(11, 12, 10).fillCircle(29, 12, 10).fillTriangle(1, 16, 39, 16, 20, 34);
+      g.fillStyle(0xffffff, 0.45).fillCircle(8, 9, 3);
+    });
+
+    make('golden', 44, 20, () => {
+      g.fillStyle(0xf2b01e, 1).fillRoundedRect(2, 2, 40, 16, 8);
+      g.fillStyle(0xffe38a, 1).fillRoundedRect(7, 4, 28, 4, 2);
+      g.fillStyle(0xb07d0a, 1).fillRect(0, 7, 3, 6).fillRect(41, 7, 3, 6);
+    });
+
+    // Seagull facing left.
+    make('gull', 60, 36, () => {
+      g.fillStyle(0xf4f6f8, 1);
+      g.fillEllipse(32, 21, 42, 18);
+      g.fillCircle(12, 16, 8);
+      g.fillStyle(0xb8c2cc, 1).fillTriangle(24, 18, 50, 2, 46, 22);
+      g.fillStyle(0xe8943a, 1).fillTriangle(5, 15, 0, 18, 6, 20);
+      g.fillStyle(0xdfe4e8, 1).fillTriangle(50, 20, 60, 16, 52, 26);
+      g.fillStyle(0x111111, 1).fillCircle(11, 14, 1.6);
+    });
+
+    make('stars', WIDTH, 300, () => {
+      let seed = 12345;
+      const random = (): number => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+      for (let i = 0; i < 150; i++) {
+        g.fillStyle(0xffffff, 0.4 + random() * 0.6);
+        g.fillCircle(random() * WIDTH, random() * 300, 0.8 + random() * 1.4);
+      }
+    });
+
+    make('moon', 64, 64, () => {
+      g.fillStyle(0xfff4c2, 1).fillCircle(32, 32, 28);
+      g.fillStyle(0xe6d9a0, 1).fillCircle(22, 24, 6).fillCircle(40, 38, 8).fillCircle(36, 18, 4);
+    });
+
     make('cloud', WIDTH, 220, () => {
       g.fillStyle(0xffffff, 0.85);
       for (const [x, y, s] of [[120, 60, 1], [380, 120, 1.3], [640, 50, 0.9], [850, 140, 1.1]]) {
@@ -92,6 +132,6 @@ export class BootScene extends Phaser.Scene {
     });
 
     g.destroy();
-    this.scene.start('Game');
+    this.scene.start('Menu');
   }
 }
