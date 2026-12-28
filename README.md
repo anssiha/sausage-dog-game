@@ -22,7 +22,8 @@ The game text is in Finnish.
 | Input | Action |
 | --- | --- |
 | Arrow keys or WASD | Fly in any direction |
-| Touch / mouse: press and drag | The dog flies towards your finger or pointer |
+| Touch: press and drag | A joystick appears under your thumb and the dog flies in the direction you push, so your finger never covers the dog. Prefer flying straight to the finger? Switch **Ohjaus** on the title or game over screen. |
+| Mouse: press and drag | The dog flies towards the pointer |
 | `P` or `Esc` | Pause (also tap the pause button) |
 | `M` | Sound on/off |
 | Space, Enter or tap | Start, and restart after game over |
@@ -40,6 +41,8 @@ The game text is in Finnish.
 - Big dogs bark ("WOOF!"), crouch, then leap high. Fly near the top of the screen.
 - Pigeons fly in waves.
 - Seagulls hover and flash red, then dive at where you were.
+
+After a game, and on the title screen next to your record, the **Jaa** button shares your score: on phones it opens the system share sheet, elsewhere it copies the message and a link to the clipboard.
 
 A hit costs a life and two segments. You get three lives to start with. The
 game is easy at first and gets faster and busier over about three minutes,

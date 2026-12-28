@@ -16,7 +16,7 @@ const BELLY_COLOR = 0xa86f3a;
 const EAR_COLOR = 0x4e2e14;
 
 export interface FlyInput {
-  /** Keyboard axes, each -1, 0 or 1. */
+  /** Direction axes. Keyboard gives -1, 0 or 1; a joystick gives values in between. */
   x: number;
   y: number;
   /** If set, the dog flies towards this point (touch or mouse). */
@@ -128,7 +128,8 @@ export class FlyingDog {
       wantX = Phaser.Math.Clamp((input.target.x - head.x) * 5, -MAX_SPEED, MAX_SPEED);
       wantY = Phaser.Math.Clamp((input.target.y - head.y) * 5, -MAX_SPEED, MAX_SPEED);
     } else {
-      const len = Math.hypot(input.x, input.y) || 1;
+      // Only shrink vectors longer than 1, so a half-pushed stick is slower.
+      const len = Math.max(1, Math.hypot(input.x, input.y));
       wantX = (input.x / len) * MAX_SPEED;
       wantY = (input.y / len) * MAX_SPEED;
     }

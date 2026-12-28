@@ -3,7 +3,9 @@ import { audio } from '../audio/AudioEngine';
 import { HEIGHT } from '../config';
 import { FlyingDog } from '../entities/FlyingDog';
 import { Scenery } from '../entities/Scenery';
-import { loadHighScore } from '../storage';
+import { describeShareResult, shareScore } from '../share';
+import { ControlMode, loadControlMode, loadHighScore, saveControlMode } from '../storage';
+import { addPillButton, controlLabel, isTouchDevice, showNote } from '../ui';
 
 const STROKE = { stroke: '#ffffff', strokeThickness: 5 };
 /** Ignore input for this long, so a stray tap does not start the game. */
@@ -22,6 +24,9 @@ export class MenuScene extends Phaser.Scene {
   private dog!: FlyingDog;
   private centred: Phaser.GameObjects.Text[] = [];
   private prompt!: Phaser.GameObjects.Text;
+  private best?: Phaser.GameObjects.Text;
+  private shareButton?: Phaser.GameObjects.Text;
+  private controlButton?: Phaser.GameObjects.Text;
   private elapsed = 0;
   private starting = false;
 
@@ -33,6 +38,9 @@ export class MenuScene extends Phaser.Scene {
     this.elapsed = 0;
     this.starting = false;
     this.centred = [];
+    this.best = undefined;
+    this.shareButton = undefined;
+    this.controlButton = undefined;
 
     this.scenery = new Scenery(this);
     this.dog = new FlyingDog(this, 300, 250);
@@ -49,8 +57,29 @@ export class MenuScene extends Phaser.Scene {
     text(64, 'Makkarakoira', 68, true);
     HELP_LINES.forEach((line, i) => text(318 + i * 30, line, 22));
     const best = loadHighScore();
-    if (best > 0) text(450, `Ennätys: ${best}`, 24, true);
+    if (best > 0) {
+      // Placed by layout(): the record on the left, the share button beside it.
+      this.best = text(446, `Ennätys: ${best}`, 24, true);
+      this.centred.pop();
+      this.shareButton = addPillButton(this, 0, 446, 'Jaa ennätys', () => {
+        void shareScore(best, true).then((result) => {
+          const note = describeShareResult(result);
+          if (note) showNote(this, this.scale.width / 2, 408, note);
+        });
+      });
+    }
     this.prompt = text(496, 'Aloita: välilyönti tai napauta', 30, true);
+
+    // Touch devices can choose between the joystick and flying straight to the finger.
+    if (isTouchDevice()) {
+      let mode: ControlMode = loadControlMode();
+      this.controlButton = addPillButton(this, 0, 36, controlLabel(mode), () => {
+        mode = mode === 'stick' ? 'direct' : 'stick';
+        saveControlMode(mode);
+        this.controlButton?.setText(controlLabel(mode));
+        this.layout();
+      });
+    }
 
     this.layout();
     this.scale.on('resize', this.layout, this);
@@ -58,7 +87,10 @@ export class MenuScene extends Phaser.Scene {
 
     const kb = this.input.keyboard!;
     const startKeys = [kb.addKey('SPACE'), kb.addKey('ENTER')];
-    this.input.on('pointerdown', () => this.start());
+    // Presses on the share button must not start the game.
+    this.input.on('pointerdown', (_pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      if (over.length === 0) this.start();
+    });
     for (const key of startKeys) key.on('down', () => this.start());
     // Keys are shared between scenes, so remove the listeners when leaving.
     this.events.once('shutdown', () => startKeys.forEach((key) => key.removeAllListeners()));
@@ -85,7 +117,12 @@ export class MenuScene extends Phaser.Scene {
 
   private layout(): void {
     this.scenery.resize();
-    for (const t of this.centred) t.setX(this.scale.width / 2);
+    const cx = this.scale.width / 2;
+    for (const t of this.centred) t.setX(cx);
+    this.best?.setX(this.shareButton ? cx - 110 : cx);
+    this.shareButton?.setX(cx + 120);
+    // Top right corner; the button's width changes with its label.
+    if (this.controlButton) this.controlButton.setX(this.scale.width - 16 - this.controlButton.width / 2);
   }
 
   private start(): void {

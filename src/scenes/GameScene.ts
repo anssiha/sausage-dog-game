@@ -3,7 +3,9 @@ import { audio } from '../audio/AudioEngine';
 import { GROUND_Y, HEIGHT } from '../config';
 import { Circle, FlyingDog, FlyInput } from '../entities/FlyingDog';
 import { Scenery } from '../entities/Scenery';
-import { loadHighScore, saveHighScore } from '../storage';
+import { describeShareResult, shareScore } from '../share';
+import { ControlMode, loadControlMode, loadHighScore, saveControlMode, saveHighScore } from '../storage';
+import { addPillButton, controlLabel, isTouchDevice, showNote } from '../ui';
 
 const START_LIVES = 3;
 const MAX_LIVES = 5;
@@ -21,6 +23,12 @@ const BIG_DOGS_AFTER = 80;
 /** Seconds of play until the first heart appears, and the gap between hearts. */
 const FIRST_HEART_AT = 30;
 const HEART_GAP: [number, number] = [35, 50];
+
+/** After a game ends, input is ignored for this long so the results are readable. */
+const RESTART_DELAY_MS = 1200;
+/** How far, in game pixels, the thumb must move to push the stick fully. */
+const STICK_RADIUS = 90;
+const STICK_DEADZONE = 0.1;
 
 const TEXT_STROKE = { stroke: '#ffffff', strokeThickness: 4 };
 
@@ -72,9 +80,16 @@ export class GameScene extends Phaser.Scene {
 
   private hud!: Phaser.GameObjects.Text;
   private banner?: Phaser.GameObjects.Text;
+  private restartPrompt?: Phaser.GameObjects.Text;
+  private shareButton?: Phaser.GameObjects.Text;
+  private controlButton?: Phaser.GameObjects.Text;
+  private controlMode: ControlMode = 'stick';
   private buttons: IconButton[] = [];
   private muteButton?: IconButton;
   private pauseButton?: IconButton;
+  /** The floating joystick: where the touch began, and the finger that holds it. */
+  private stick?: { pointer: Phaser.Input.Pointer; x: number; y: number };
+  private stickGfx!: Phaser.GameObjects.Graphics;
   private pauseObjects: Phaser.GameObjects.GameObject[] = [];
   private paused = false;
   /** True if the current touch began on a button, so it should not steer the dog. */
@@ -107,20 +122,32 @@ export class GameScene extends Phaser.Scene {
     this.distanceToSpawn = 700;
     this.over = false;
     this.banner = undefined;
+    this.restartPrompt = undefined;
+    this.shareButton = undefined;
+    this.controlButton = undefined;
+    this.controlMode = loadControlMode();
     this.highScore = loadHighScore();
     this.pointerPressed = false;
     this.buttons = [];
     this.pauseObjects = [];
     this.paused = false;
     this.dragStartedOnButton = false;
+    this.stick = undefined;
 
     this.input.off('pointerdown');
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
+      // A press on a text button (such as "Jaa tulos") is not a tap to restart.
+      if (over.length > 0) return;
       const button = this.buttonAt(pointer);
       this.dragStartedOnButton = button !== undefined;
       if (button) button.tap();
       else if (this.paused) this.setPaused(false);
-      else this.pointerPressed = true;
+      else {
+        this.pointerPressed = true;
+        // Touch steers with a floating joystick that appears under the thumb,
+        // so the finger does not cover the dog.
+        if (pointer.wasTouch && this.controlMode === 'stick' && !this.over) this.stick = { pointer, x: pointer.x, y: pointer.y };
+      }
     });
 
     // Pause automatically when the game loses focus or goes to the background.
@@ -137,6 +164,7 @@ export class GameScene extends Phaser.Scene {
     this.scenery = new Scenery(this);
     this.dog = new FlyingDog(this, 260, 240);
     this.createButtons();
+    this.stickGfx = this.add.graphics().setDepth(120).setScrollFactor(0);
     this.onResize();
     this.scale.on('resize', this.onResize, this);
     this.events.once('shutdown', () => this.scale.off('resize', this.onResize, this));
@@ -174,6 +202,7 @@ export class GameScene extends Phaser.Scene {
     this.scenery.setTime(this.elapsed);
 
     this.dog.update(dt, this.readInput());
+    this.drawStick();
     audio.setRotor(this.dog.motion);
     audio.setIntensity(this.difficulty);
 
@@ -204,6 +233,9 @@ export class GameScene extends Phaser.Scene {
     this.scenery.resize();
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
+    this.restartPrompt?.setX(w / 2);
+    this.shareButton?.setX(w / 2);
+    this.controlButton?.setX(w / 2);
     for (const o of this.pauseObjects) {
       if (o instanceof Phaser.GameObjects.Rectangle) o.setSize(w, HEIGHT);
       else (o as Phaser.GameObjects.Text).setX(w / 2);
@@ -314,6 +346,8 @@ export class GameScene extends Phaser.Scene {
     audio.setPaused(paused);
     this.pointerPressed = false;
     if (paused) {
+      this.stick = undefined;
+      this.stickGfx.clear();
       this.tweens.pauseAll();
       const w = this.viewWidth;
       const dim = this.add
@@ -355,13 +389,53 @@ export class GameScene extends Phaser.Scene {
   private readInput(): FlyInput {
     const { cursors: cur, keys } = this;
     const pointer = this.input.activePointer;
-    if (pointer.isDown && !this.dragStartedOnButton) {
+
+    const stick = this.stickVector();
+    if (stick) return stick;
+
+    // A mouse always flies the dog straight to the pointer, since a cursor is
+    // small. A finger does so only in the "direct" mode.
+    const direct = !pointer.wasTouch || this.controlMode === 'direct';
+    if (pointer.isDown && direct && !this.dragStartedOnButton) {
       return { x: 0, y: 0, target: { x: pointer.worldX, y: pointer.worldY } };
     }
     return {
       x: (cur.right.isDown || keys.D.isDown ? 1 : 0) - (cur.left.isDown || keys.A.isDown ? 1 : 0),
       y: (cur.down.isDown || keys.S.isDown ? 1 : 0) - (cur.up.isDown || keys.W.isDown ? 1 : 0),
     };
+  }
+
+  /** The thumb's offset from where it first touched, as a vector of length 0..1. */
+  private stickVector(): { x: number; y: number } | undefined {
+    const stick = this.stick;
+    if (!stick) return undefined;
+    if (!stick.pointer.isDown) {
+      this.stick = undefined;
+      return undefined;
+    }
+    let x = (stick.pointer.x - stick.x) / STICK_RADIUS;
+    let y = (stick.pointer.y - stick.y) / STICK_RADIUS;
+    const length = Math.hypot(x, y);
+    if (length > 1) {
+      x /= length;
+      y /= length;
+    }
+    return length < STICK_DEADZONE ? { x: 0, y: 0 } : { x, y };
+  }
+
+  private drawStick(): void {
+    const g = this.stickGfx;
+    g.clear();
+    const stick = this.stick;
+    const vector = this.stickVector();
+    if (!stick || !vector || this.over) return;
+    // The ring marks where the touch began; the knob follows the thumb.
+    g.fillStyle(0xffffff, 0.22).fillCircle(stick.x, stick.y, STICK_RADIUS);
+    g.lineStyle(3, 0x2b1a0a, 0.35).strokeCircle(stick.x, stick.y, STICK_RADIUS);
+    const knobX = stick.x + vector.x * STICK_RADIUS;
+    const knobY = stick.y + vector.y * STICK_RADIUS;
+    g.fillStyle(0xffffff, 0.75).fillCircle(knobX, knobY, 26);
+    g.lineStyle(3, 0x2b1a0a, 0.45).strokeCircle(knobX, knobY, 26);
   }
 
   // ---- Spawning ---------------------------------------------------------
@@ -651,6 +725,10 @@ export class GameScene extends Phaser.Scene {
   private gameOver(): void {
     this.over = true;
     this.overAt = this.time.now;
+    this.stick = undefined;
+    this.stickGfx.clear();
+    // A tap made while playing must not count as a tap to restart.
+    this.pointerPressed = false;
     audio.stopMusic();
     audio.stopRotor();
     audio.gameOver();
@@ -664,23 +742,50 @@ export class GameScene extends Phaser.Scene {
       .text(
         this.viewWidth / 2,
         HEIGHT / 2,
-        `Peli ohi\nPisteet: ${score}\n${isRecord ? 'Uusi ennätys!' : `Ennätys: ${this.highScore}`}\n\nPaina välilyöntiä tai napauta`,
+        `Peli ohi\nPisteet: ${score}\n${isRecord ? 'Uusi ennätys!' : `Ennätys: ${this.highScore}`}`,
         { fontSize: '36px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE },
       )
       .setOrigin(0.5)
       .setDepth(200);
+    this.banner.setY(HEIGHT / 2 - 70);
+
+    // The restart prompt appears once restarting is possible.
+    this.restartPrompt = this.add
+      .text(this.viewWidth / 2, 330, 'Paina välilyöntiä tai napauta', {
+        fontSize: '30px',
+        color: '#2b1a0a',
+        fontStyle: 'bold',
+        ...TEXT_STROKE,
+      })
+      .setOrigin(0.5)
+      .setDepth(200)
+      .setAlpha(0);
+    this.tweens.add({ targets: this.restartPrompt, alpha: 1, delay: RESTART_DELAY_MS, duration: 300 });
+
+    this.shareButton = addPillButton(this, this.viewWidth / 2, 410, 'Jaa tulos', () => {
+      void shareScore(score, isRecord).then((result) => {
+        const note = describeShareResult(result);
+        if (note) showNote(this, this.viewWidth / 2, 506, note);
+      });
+    });
+
+    if (isTouchDevice()) {
+      this.controlButton = addPillButton(this, this.viewWidth / 2, 458, controlLabel(this.controlMode), () => {
+        this.controlMode = this.controlMode === 'stick' ? 'direct' : 'stick';
+        saveControlMode(this.controlMode);
+        this.controlButton?.setText(controlLabel(this.controlMode));
+      });
+    }
   }
 
   private updateGameOver(): void {
-    // A short delay stops a key held during the crash from restarting at once.
-    if (this.time.now - this.overAt < 600) return;
+    // Read (and so clear) all input every frame, but only act on it once the
+    // delay is over: taps and key presses made during the crash are ignored.
     const tapped = this.pointerPressed;
     this.pointerPressed = false;
-    const pressed =
-      Phaser.Input.Keyboard.JustDown(this.keys.SPACE) ||
-      Phaser.Input.Keyboard.JustDown(this.keys.ENTER) ||
-      tapped;
-    if (pressed) this.scene.restart();
+    const key = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || Phaser.Input.Keyboard.JustDown(this.keys.ENTER);
+    if (this.time.now - this.overAt < RESTART_DELAY_MS) return;
+    if (tapped || key) this.scene.restart();
   }
 
   private updateHud(): void {
