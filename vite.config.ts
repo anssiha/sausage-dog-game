@@ -6,7 +6,10 @@ export default defineConfig({
   base: process.env.BASE_PATH ?? '/',
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      // The app registers the service worker itself (src/pwa.ts) so it can
+      // ask the player before updating.
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: ['icons/favicon-32.png', 'icons/apple-touch-icon.png'],
       manifest: {
         name: 'Makkarakoira',

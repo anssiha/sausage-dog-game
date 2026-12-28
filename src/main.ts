@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { gameWidthFor, HEIGHT } from './config';
+import { setUpUpdates } from './pwa';
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -27,3 +28,5 @@ const fitToWindow = (): void => {
 };
 window.addEventListener('resize', fitToWindow);
 window.addEventListener('orientationchange', () => setTimeout(fitToWindow, 200));
+
+setUpUpdates();
