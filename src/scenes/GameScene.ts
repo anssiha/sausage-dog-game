@@ -24,6 +24,8 @@ const BIG_DOGS_AFTER = 80;
 const FIRST_HEART_AT = 30;
 const HEART_GAP: [number, number] = [35, 50];
 
+/** A hit removes this share of the dog's segments (at least two), so a long dog shrinks a lot. */
+const HIT_SHRINK = 0.4;
 /** After a game ends, input is ignored for this long so the results are readable. */
 const RESTART_DELAY_MS = 1200;
 /** How far, in game pixels, the thumb must move to push the stick fully. */
@@ -714,7 +716,8 @@ export class GameScene extends Phaser.Scene {
   private onHit(): void {
     this.lives--;
     const head = this.dog.headPos;
-    this.dog.hurt(2, 2);
+    const lost = Math.max(2, Math.ceil(this.dog.segmentCount * HIT_SHRINK));
+    this.dog.hurt(lost, 2);
     audio.hurt();
     this.cameras.main.shake(180, 0.008);
     this.cameras.main.flash(150, 255, 90, 90);
