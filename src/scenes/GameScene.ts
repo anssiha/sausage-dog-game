@@ -3,8 +3,9 @@ import { audio } from '../audio/AudioEngine';
 import { GROUND_Y, HEIGHT } from '../config';
 import { Circle, FlyingDog, FlyInput } from '../entities/FlyingDog';
 import { Scenery } from '../entities/Scenery';
+import { EnemyKind, LEVEL_COUNT, LevelParams, levelParams } from '../levels/levelParams';
 import { describeShareResult, shareScore } from '../share';
-import { ControlMode, loadControlMode, loadHighScore, saveControlMode, saveHighScore } from '../storage';
+import { ControlMode, loadControlMode, loadHighScore, saveControlMode, saveHighScore, saveLevelStars } from '../storage';
 import { addPillButton, controlLabel, isTouchDevice, showNote } from '../ui';
 
 const START_LIVES = 3;
@@ -26,6 +27,8 @@ const HEART_GAP: [number, number] = [35, 50];
 
 /** A hit removes this share of the dog's segments (at least two), so a long dog shrinks a lot. */
 const HIT_SHRINK = 0.4;
+/** In a level, no new enemies appear this close to the goal. */
+const END_CLEAR_SECONDS = 2.5;
 /** After a game ends, input is ignored for this long so the results are readable. */
 const RESTART_DELAY_MS = 1200;
 /** How far, in game pixels, the thumb must move to push the stick fully. */
@@ -53,7 +56,6 @@ interface Pickup {
   phase: number;
 }
 
-type EnemyKind = 'cat' | 'bigdog' | 'bird' | 'gull';
 /** For gulls: 'crouch' is the hovering warning, 'leap' is the dive. */
 type EnemyState = 'idle' | 'crouch' | 'leap' | 'done';
 
@@ -85,6 +87,12 @@ export class GameScene extends Phaser.Scene {
   private restartPrompt?: Phaser.GameObjects.Text;
   private shareButton?: Phaser.GameObjects.Text;
   private controlButton?: Phaser.GameObjects.Text;
+  private levelsButton?: Phaser.GameObjects.Text;
+  private progressGfx!: Phaser.GameObjects.Graphics;
+  /** Set when playing a numbered level; undefined in the endless game. */
+  private params?: LevelParams;
+  private hits = 0;
+  private completed = false;
   private controlMode: ControlMode = 'stick';
   private buttons: IconButton[] = [];
   private muteButton?: IconButton;
@@ -114,16 +122,23 @@ export class GameScene extends Phaser.Scene {
     super('Game');
   }
 
+  init(data: { mode?: 'endless' | 'level'; level?: number }): void {
+    this.params = data?.mode === 'level' ? levelParams(data.level ?? 1) : undefined;
+  }
+
   create(): void {
     this.pickups = [];
     this.enemies = [];
     this.elapsed = 0;
     this.score = 0;
     this.lives = START_LIVES;
-    this.nextHeartAt = FIRST_HEART_AT;
+    this.nextHeartAt = this.params ? this.params.heartGap * 0.7 : FIRST_HEART_AT;
     this.distanceToSpawn = 700;
     this.over = false;
+    this.hits = 0;
+    this.completed = false;
     this.banner = undefined;
+    this.levelsButton = undefined;
     this.restartPrompt = undefined;
     this.shareButton = undefined;
     this.controlButton = undefined;
@@ -175,6 +190,7 @@ export class GameScene extends Phaser.Scene {
       .text(16, 12, '', { fontSize: '22px', color: '#2b1a0a', fontStyle: 'bold', ...TEXT_STROKE })
       .setScrollFactor(0)
       .setDepth(100);
+    this.progressGfx = this.add.graphics().setScrollFactor(0).setDepth(100);
 
     const kb = this.input.keyboard!;
     this.cursors = kb.createCursorKeys();
@@ -201,7 +217,7 @@ export class GameScene extends Phaser.Scene {
     const speed = this.scrollSpeed();
 
     this.scenery.scroll(dt, speed);
-    this.scenery.setTime(this.elapsed);
+    this.scenery.setTime((this.params?.timeOffset ?? 0) + this.elapsed);
 
     this.dog.update(dt, this.readInput());
     this.drawStick();
@@ -209,13 +225,14 @@ export class GameScene extends Phaser.Scene {
     audio.setIntensity(this.difficulty);
 
     this.distanceToSpawn -= speed * dt;
-    if (this.distanceToSpawn <= 0) {
+    const spawning = !this.params || this.elapsed < this.params.duration - END_CLEAR_SECONDS;
+    if (this.distanceToSpawn <= 0 && spawning) {
       this.spawnWave();
-      this.distanceToSpawn = Phaser.Math.Between(400, 720) * Phaser.Math.Linear(1, 0.65, this.difficulty);
+      this.distanceToSpawn = Phaser.Math.Between(400, 720) * (this.params ? this.params.gapScale : Phaser.Math.Linear(1, 0.65, this.difficulty));
     }
-    if (this.elapsed >= this.nextHeartAt) {
+    if (this.elapsed >= this.nextHeartAt && spawning) {
       if (this.lives < MAX_LIVES) this.spawnPickup('heart', this.viewWidth + 60, Phaser.Math.Between(120, 380));
-      this.nextHeartAt = this.elapsed + Phaser.Math.Between(...HEART_GAP);
+      this.nextHeartAt = this.elapsed + (this.params ? this.params.heartGap * Phaser.Math.FloatBetween(0.9, 1.2) : Phaser.Math.Between(...HEART_GAP));
     }
 
     this.updatePickups(dt, speed);
@@ -223,6 +240,8 @@ export class GameScene extends Phaser.Scene {
 
     this.score += (speed * dt) / 25;
     this.updateHud();
+    this.drawProgress();
+    if (this.params && !this.over && this.elapsed >= this.params.duration) this.levelComplete(this.params);
   }
 
   /** Current width of the visible game area in game pixels. */
@@ -236,6 +255,7 @@ export class GameScene extends Phaser.Scene {
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
     this.restartPrompt?.setX(w / 2);
+    this.levelsButton?.setX(w / 2);
     this.shareButton?.setX(w / 2);
     this.controlButton?.setX(w / 2);
     for (const o of this.pauseObjects) {
@@ -380,11 +400,13 @@ export class GameScene extends Phaser.Scene {
 
   /** 0 at the start, 1 after RAMP_SECONDS. */
   private get difficulty(): number {
+    if (this.params) return this.params.difficulty;
     return Math.min(1, this.elapsed / RAMP_SECONDS);
   }
 
   /** Starts slow and levels off towards about 470 px/s. */
   private scrollSpeed(): number {
+    if (this.params) return this.params.speed;
     return 190 + 280 * (1 - Math.exp(-this.elapsed / 150));
   }
 
@@ -444,20 +466,29 @@ export class GameScene extends Phaser.Scene {
 
   private spawnWave(): void {
     // At first only collectibles, then enemies become more frequent.
-    const enemyChance = Phaser.Math.Linear(0.3, 0.55, this.difficulty);
-    if (this.elapsed < SAFE_SECONDS || Math.random() > enemyChance) {
+    const enemyChance = this.params ? this.params.enemyChance : Phaser.Math.Linear(0.3, 0.55, this.difficulty);
+    const safeSeconds = this.params ? this.params.safeSeconds : SAFE_SECONDS;
+    if (this.elapsed < safeSeconds || Math.random() > enemyChance) {
       this.spawnPickups();
       return;
     }
 
     // New enemy types are introduced one at a time; cats stay the most common.
-    const kinds: EnemyKind[] = ['cat', 'cat'];
-    if (this.elapsed > BIRDS_AFTER) kinds.push('bird');
-    if (this.elapsed > GULLS_AFTER) kinds.push('gull');
-    if (this.elapsed > BIG_DOGS_AFTER) kinds.push('bigdog');
+    let kinds: EnemyKind[] = ['cat', 'cat'];
+    if (this.params) kinds = this.params.kinds;
+    else {
+      if (this.elapsed > BIRDS_AFTER) kinds.push('bird');
+      if (this.elapsed > GULLS_AFTER) kinds.push('gull');
+      if (this.elapsed > BIG_DOGS_AFTER) kinds.push('bigdog');
+    }
     const kind = Phaser.Utils.Array.GetRandom(kinds);
 
     this.spawnEnemy(kind);
+    // Later levels sometimes send a second, different enemy along with the first.
+    const others = kinds.filter((k) => k !== kind);
+    if (this.params && others.length > 0 && Math.random() < this.params.comboChance) {
+      this.spawnEnemy(Phaser.Utils.Array.GetRandom(others), Phaser.Math.Between(0, 160));
+    }
     // Sausages placed above the danger zone reward flying high.
     if (kind === 'cat' && Math.random() < 0.6) {
       this.spawnPickups(this.viewWidth + 200, Phaser.Math.Between(120, 230));
@@ -483,8 +514,8 @@ export class GameScene extends Phaser.Scene {
     this.pickups.push({ img, kind, baseY: y, phase: Math.random() * 6 });
   }
 
-  private spawnEnemy(kind: EnemyKind): void {
-    const x = this.viewWidth + 90;
+  private spawnEnemy(kind: EnemyKind, offsetX = 0): void {
+    const x = this.viewWidth + 90 + offsetX;
     const enemy: Enemy = {
       img: undefined as unknown as Phaser.GameObjects.Image,
       kind,
@@ -715,6 +746,7 @@ export class GameScene extends Phaser.Scene {
 
   private onHit(): void {
     this.lives--;
+    this.hits++;
     const head = this.dog.headPos;
     const lost = Math.max(2, Math.ceil(this.dog.segmentCount * HIT_SHRINK));
     this.dog.hurt(lost, 2);
@@ -735,6 +767,10 @@ export class GameScene extends Phaser.Scene {
     audio.stopMusic();
     audio.stopRotor();
     audio.gameOver();
+    if (this.params) {
+      this.showLevelResult(`Kenttä ${this.params.level}\nEi onnistunut`, 'Yritä uudelleen: välilyönti tai napauta');
+      return;
+    }
     const score = Math.floor(this.score);
     const isRecord = score > this.highScore;
     if (isRecord) {
@@ -772,13 +808,76 @@ export class GameScene extends Phaser.Scene {
       });
     });
 
-    if (isTouchDevice()) {
-      this.controlButton = addPillButton(this, this.viewWidth / 2, 458, controlLabel(this.controlMode), () => {
-        this.controlMode = this.controlMode === 'stick' ? 'direct' : 'stick';
-        saveControlMode(this.controlMode);
-        this.controlButton?.setText(controlLabel(this.controlMode));
-      });
+    this.addControlButton(458);
+  }
+
+  /** Reached the goal of a numbered level. */
+  private levelComplete(params: LevelParams): void {
+    this.over = true;
+    this.completed = true;
+    this.overAt = this.time.now;
+    this.stick = undefined;
+    this.stickGfx.clear();
+    this.pointerPressed = false;
+    audio.stopMusic();
+    audio.stopRotor();
+    audio.golden();
+    const rating = this.hits === 0 ? 3 : this.hits === 1 ? 2 : 1;
+    saveLevelStars(params.level, LEVEL_COUNT, rating);
+    const stars = '\u2605'.repeat(rating) + '\u2606'.repeat(3 - rating);
+    const last = params.level >= LEVEL_COUNT;
+    this.showLevelResult(
+      `Kenttä ${params.level} läpi!\n${stars}${last ? '\nKaikki kentät läpäisty!' : ''}`,
+      last ? 'Takaisin kenttiin: välilyönti tai napauta' : 'Seuraava kenttä: välilyönti tai napauta',
+    );
+    this.burst(this.dog.headPos.x, this.dog.headPos.y, 0xffd54a, 24, 120);
+  }
+
+  /** The end screen of a numbered level, whether cleared or failed. */
+  private showLevelResult(title: string, prompt: string): void {
+    this.banner = this.add
+      .text(this.viewWidth / 2, 190, title, { fontSize: '40px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE })
+      .setOrigin(0.5)
+      .setDepth(200);
+    this.restartPrompt = this.add
+      .text(this.viewWidth / 2, 340, prompt, { fontSize: '28px', color: '#2b1a0a', fontStyle: 'bold', ...TEXT_STROKE })
+      .setOrigin(0.5)
+      .setDepth(200)
+      .setAlpha(0);
+    this.tweens.add({ targets: this.restartPrompt, alpha: 1, delay: RESTART_DELAY_MS, duration: 300 });
+    this.levelsButton = addPillButton(this, this.viewWidth / 2, 410, 'Kentät', () => this.scene.start('Levels'));
+    this.addControlButton(458);
+  }
+
+  private addControlButton(y: number): void {
+    if (!isTouchDevice()) return;
+    this.controlButton = addPillButton(this, this.viewWidth / 2, y, controlLabel(this.controlMode), () => {
+      this.controlMode = this.controlMode === 'stick' ? 'direct' : 'stick';
+      saveControlMode(this.controlMode);
+      this.controlButton?.setText(controlLabel(this.controlMode));
+    });
+  }
+
+  /** Starts the next game: the same level again, the next one after a win, or a new endless run. */
+  private proceed(): void {
+    const params = this.params;
+    if (!params) {
+      this.scene.restart({ mode: 'endless' });
+    } else if (this.completed && params.level >= LEVEL_COUNT) {
+      this.scene.start('Levels');
+    } else {
+      this.scene.restart({ mode: 'level', level: this.completed ? params.level + 1 : params.level });
     }
+  }
+
+  private drawProgress(): void {
+    const g = this.progressGfx;
+    g.clear();
+    if (!this.params) return;
+    const width = this.viewWidth - 176;
+    const done = Math.min(1, this.elapsed / this.params.duration);
+    g.fillStyle(0xffffff, 0.5).fillRoundedRect(16, 46, width, 8, 4);
+    g.fillStyle(0x3d8c40, 1).fillRoundedRect(16, 46, Math.max(8, width * done), 8, 4);
   }
 
   private updateGameOver(): void {
@@ -788,13 +887,14 @@ export class GameScene extends Phaser.Scene {
     this.pointerPressed = false;
     const key = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || Phaser.Input.Keyboard.JustDown(this.keys.ENTER);
     if (this.time.now - this.overAt < RESTART_DELAY_MS) return;
-    if (tapped || key) this.scene.restart();
+    if (tapped || key) this.proceed();
   }
 
   private updateHud(): void {
     const hearts = '\u2665'.repeat(Math.max(0, this.lives));
     const cm = Math.round(this.dog.length / 2);
-    this.hud.setText(`${hearts}   Pisteet: ${Math.floor(this.score)}   Pituus: ${cm} cm`);
+    const middle = this.params ? `Kenttä ${this.params.level}` : `Pisteet: ${Math.floor(this.score)}`;
+    this.hud.setText(`${hearts}   ${middle}   Pituus: ${cm} cm`);
   }
 
   // ---- Effects ----------------------------------------------------------------

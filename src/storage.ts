@@ -35,3 +35,39 @@ export function saveControlMode(mode: ControlMode): void {
     // Not being able to remember the choice is fine.
   }
 }
+
+/** Best star rating (0 = not cleared) for each level, in order. */
+const LEVELS_KEY = 'makkarakoira-levels';
+
+export function loadLevelStars(count: number): number[] {
+  const stars = new Array<number>(count).fill(0);
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(LEVELS_KEY) ?? '[]');
+    if (Array.isArray(saved)) {
+      for (let i = 0; i < count; i++) stars[i] = Math.min(3, Math.max(0, Math.floor(Number(saved[i]) || 0)));
+    }
+  } catch {
+    // Unreadable or unavailable storage counts as no progress.
+  }
+  return stars;
+}
+
+/** Remembers the rating if it beats the previous best. */
+export function saveLevelStars(level: number, count: number, rating: number): void {
+  const stars = loadLevelStars(count);
+  stars[level - 1] = Math.max(stars[level - 1], rating);
+  try {
+    localStorage.setItem(LEVELS_KEY, JSON.stringify(stars));
+  } catch {
+    // The progress is just not kept.
+  }
+}
+
+/** The highest level that can be played: one past the furthest cleared level. */
+export function highestUnlocked(stars: number[]): number {
+  let cleared = 0;
+  stars.forEach((s, i) => {
+    if (s > 0) cleared = i + 1;
+  });
+  return Math.min(stars.length, cleared + 1);
+}

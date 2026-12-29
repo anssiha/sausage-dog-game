@@ -4,9 +4,9 @@
 
 # Makkarakoira (Sausage Dog Game)
 
-An endless-flyer browser game. You are a dachshund with a rotor backpack: fly
-over the town, eat sausages (they make the dog longer), and dodge cats,
-pigeons, seagulls and big dogs for as long as you can.
+A flying browser game with 100 levels and an endless mode. You are a dachshund
+with a rotor backpack: fly over the town, eat sausages (they make the dog
+longer), and dodge cats, pigeons, seagulls and big dogs.
 
 **[Play it here](https://anssiha.github.io/sausage-dog-game/)** — works on desktop and phones, and can be installed as an app.
 
@@ -26,7 +26,7 @@ The game text is in Finnish.
 | Mouse: press and drag | The dog flies towards the pointer |
 | `P` or `Esc` | Pause (also tap the pause button) |
 | `M` | Sound on/off |
-| Space, Enter or tap | Start, and restart after game over |
+| Space, Enter or tap | Open the level list from the title screen, and continue after a level or game over |
 
 **Collect**
 
@@ -44,10 +44,29 @@ The game text is in Finnish.
 
 After a game, and on the title screen next to your record, the **Jaa** button shares your score: on phones it opens the system share sheet, elsewhere it copies the message and a link to the clipboard.
 
-A hit costs a life and two segments. You get three lives to start with. The
-game is easy at first and gets faster and busier over about three minutes,
-with new enemies appearing one at a time. The scenery changes from day to
-sunset to night as you play.
+A hit costs a life and 40% of the dog's segments (at least two), so a long
+dog shrinks enough to dodge again. You get three lives to start with.
+
+## Levels and endless mode
+
+**Kentät** has 100 levels, each 25 to 45 seconds long: reach the end of the
+level to clear it. Level 1 is quick but easy; from there the world scrolls
+faster, enemies come more often and in new kinds (pigeons from level 5,
+seagulls from 12, big dogs from 20), and from level 15 two enemies sometimes
+arrive together. Hearts get rarer and are gone by the last levels, and level
+100 is close to impossible. Each level gives one to three stars: one for
+clearing it, two with at most one hit, three with no hits. Clearing a level
+unlocks the next, and progress is saved in the browser.
+
+The numbers for every level come from one function, `levelParams` in
+`src/levels/levelParams.ts`. The difficulty curve was tuned by letting a
+simple look-ahead bot play the levels, so a human will find the middle levels
+harder than the bot does; change `EASING` there to make the whole game easier
+or harder.
+
+**Loputon peli** is the endless game: it gets faster and busier over about
+three minutes, with new enemies appearing one at a time, and the scenery
+changes from day to sunset to night as you play. Your record is saved.
 
 ## Running it locally
 

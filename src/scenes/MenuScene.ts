@@ -23,7 +23,8 @@ export class MenuScene extends Phaser.Scene {
   private scenery!: Scenery;
   private dog!: FlyingDog;
   private centred: Phaser.GameObjects.Text[] = [];
-  private prompt!: Phaser.GameObjects.Text;
+  private levelsButton!: Phaser.GameObjects.Text;
+  private endlessButton!: Phaser.GameObjects.Text;
   private best?: Phaser.GameObjects.Text;
   private shareButton?: Phaser.GameObjects.Text;
   private controlButton?: Phaser.GameObjects.Text;
@@ -59,7 +60,7 @@ export class MenuScene extends Phaser.Scene {
     const best = loadHighScore();
     if (best > 0) {
       // Placed by layout(): the record on the left, the share button beside it.
-      this.best = text(446, `Ennätys: ${best}`, 24, true);
+      this.best = text(446, `Loputon peli, ennätys: ${best}`, 24, true);
       this.centred.pop();
       this.shareButton = addPillButton(this, 0, 446, 'Jaa ennätys', () => {
         void shareScore(best, true).then((result) => {
@@ -68,7 +69,9 @@ export class MenuScene extends Phaser.Scene {
         });
       });
     }
-    this.prompt = text(496, 'Aloita: välilyönti tai napauta', 30, true);
+    // The buttons start on release, so the tap that ends a game cannot start another.
+    this.levelsButton = addPillButton(this, 0, 496, 'Kentät 1\u2013100', () => this.start('Levels'));
+    this.endlessButton = addPillButton(this, 0, 496, 'Loputon peli', () => this.start('Game', { mode: 'endless' }));
 
     // Touch devices can choose between the joystick and flying straight to the finger.
     if (isTouchDevice()) {
@@ -87,11 +90,8 @@ export class MenuScene extends Phaser.Scene {
 
     const kb = this.input.keyboard!;
     const startKeys = [kb.addKey('SPACE'), kb.addKey('ENTER')];
-    // Presses on the share button must not start the game.
-    this.input.on('pointerdown', (_pointer: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) => {
-      if (over.length === 0) this.start();
-    });
-    for (const key of startKeys) key.on('down', () => this.start());
+    // Space or Enter opens the level list.
+    for (const key of startKeys) key.on('down', () => this.start('Levels'));
     // Keys are shared between scenes, so remove the listeners when leaving.
     this.events.once('shutdown', () => startKeys.forEach((key) => key.removeAllListeners()));
 
@@ -112,7 +112,6 @@ export class MenuScene extends Phaser.Scene {
       y: 0,
       target: { x: cx + 40 + Math.sin(this.elapsed * 0.9) * 50, y: 215 + Math.sin(this.elapsed * 1.7) * 30 },
     });
-    this.prompt.setAlpha(0.65 + 0.35 * Math.sin(this.elapsed * 4));
   }
 
   private layout(): void {
@@ -121,13 +120,15 @@ export class MenuScene extends Phaser.Scene {
     for (const t of this.centred) t.setX(cx);
     this.best?.setX(this.shareButton ? cx - 110 : cx);
     this.shareButton?.setX(cx + 120);
+    this.levelsButton.setX(cx - 120);
+    this.endlessButton.setX(cx + 120);
     // Top right corner; the button's width changes with its label.
     if (this.controlButton) this.controlButton.setX(this.scale.width - 16 - this.controlButton.width / 2);
   }
 
-  private start(): void {
+  private start(scene: 'Levels' | 'Game', data?: object): void {
     if (this.starting || this.elapsed * 1000 < INPUT_DELAY_MS) return;
     this.starting = true;
-    this.scene.start('Game');
+    this.scene.start(scene, data);
   }
 }
