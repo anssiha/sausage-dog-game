@@ -49,8 +49,8 @@ dog shrinks enough to dodge again. You get three lives to start with.
 
 ## Levels and endless mode
 
-**Kentät** has 100 levels, each 25 to 45 seconds long: reach the end of the
-level to clear it. Level 1 is quick but easy; from there the world scrolls
+**Kentät** has 100 levels, each 35 to 60 seconds long: fly through the
+finish line at the end to clear it. Level 1 is quick but easy; from there the world scrolls
 faster, enemies come more often and in new kinds (pigeons from level 5,
 seagulls from 12, big dogs from 20), and from level 15 two enemies sometimes
 arrive together. Hearts get rarer and are gone by the last levels, and level

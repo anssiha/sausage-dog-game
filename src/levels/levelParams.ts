@@ -8,13 +8,13 @@ const BIG_DOGS_FROM = 20;
 /** From this level on, two enemies may arrive at the same time. */
 const COMBOS_FROM = 15;
 /** Above 1 keeps early and middle levels easier. Tuned by playing the levels with a bot. */
-const EASING = 1.4;
+const EASING = 1.8;
 
 export interface LevelParams {
   level: number;
   /** 0 on the first level, 1 on the last. Drives the enemies' own speed and the music. */
   difficulty: number;
-  /** Seconds of flying needed to clear the level. */
+  /** Seconds of flying until the dog crosses the finish line. */
   duration: number;
   /** World scroll speed in px/s. */
   speed: number;
@@ -59,7 +59,7 @@ export function levelParams(level: number): LevelParams {
   return {
     level: n,
     difficulty: hard,
-    duration: Math.round(25 + 20 * t),
+    duration: Math.round(35 + 25 * t),
     speed: 260 + 400 * hard,
     safeSeconds: 4,
     enemyChance: 0.35 + 0.6 * hard,

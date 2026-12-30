@@ -63,6 +63,17 @@ export class BootScene extends Phaser.Scene {
       g.fillStyle(0x111111, 1).fillCircle(9, 9, 1.5);
     });
 
+    // The finish line of a level: a tall checkered banner between two posts.
+    make('finish', 56, 496, () => {
+      g.fillStyle(0xffffff, 0.35).fillRect(10, 0, 36, 496);
+      for (let row = 0; row < 41; row++) {
+        for (let col = 0; col < 3; col++) {
+          g.fillStyle((row + col) % 2 ? 0x2b1a0a : 0xffffff, 0.92).fillRect(10 + col * 12, row * 12, 12, 12);
+        }
+      }
+      g.fillStyle(0xc0192b, 1).fillRect(0, 0, 10, 496).fillRect(46, 0, 10, 496);
+    });
+
     make('heart', 40, 36, () => {
       g.fillStyle(0xe63946, 1);
       g.fillCircle(11, 12, 10).fillCircle(29, 12, 10).fillTriangle(1, 16, 39, 16, 20, 34);

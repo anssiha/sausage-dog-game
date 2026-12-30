@@ -27,8 +27,8 @@ const HEART_GAP: [number, number] = [35, 50];
 
 /** A hit removes this share of the dog's segments (at least two), so a long dog shrinks a lot. */
 const HIT_SHRINK = 0.4;
-/** In a level, no new enemies appear this close to the goal. */
-const END_CLEAR_SECONDS = 2.5;
+/** In a level, no new enemies appear for this long before the finish line comes into view. */
+const END_CLEAR_SECONDS = 1;
 /** After a game ends, input is ignored for this long so the results are readable. */
 const RESTART_DELAY_MS = 1200;
 /** How far, in game pixels, the thumb must move to push the stick fully. */
@@ -93,6 +93,7 @@ export class GameScene extends Phaser.Scene {
   private params?: LevelParams;
   private hits = 0;
   private completed = false;
+  private finishLine?: Phaser.GameObjects.Image;
   private controlMode: ControlMode = 'stick';
   private buttons: IconButton[] = [];
   private muteButton?: IconButton;
@@ -137,6 +138,7 @@ export class GameScene extends Phaser.Scene {
     this.over = false;
     this.hits = 0;
     this.completed = false;
+    this.finishLine = undefined;
     this.banner = undefined;
     this.levelsButton = undefined;
     this.restartPrompt = undefined;
@@ -225,7 +227,8 @@ export class GameScene extends Phaser.Scene {
     audio.setIntensity(this.difficulty);
 
     this.distanceToSpawn -= speed * dt;
-    const spawning = !this.params || this.elapsed < this.params.duration - END_CLEAR_SECONDS;
+    const finishAt = this.params ? this.finishAppearsAt(this.params) : Infinity;
+    const spawning = this.elapsed < finishAt - END_CLEAR_SECONDS;
     if (this.distanceToSpawn <= 0 && spawning) {
       this.spawnWave();
       this.distanceToSpawn = Phaser.Math.Between(400, 720) * (this.params ? this.params.gapScale : Phaser.Math.Linear(1, 0.65, this.difficulty));
@@ -241,7 +244,14 @@ export class GameScene extends Phaser.Scene {
     this.score += (speed * dt) / 25;
     this.updateHud();
     this.drawProgress();
-    if (this.params && !this.over && this.elapsed >= this.params.duration) this.levelComplete(this.params);
+    if (this.params && !this.finishLine && this.elapsed >= finishAt) {
+      this.finishLine = this.add.image(this.viewWidth + 60, 0, 'finish').setOrigin(0.5, 0).setDepth(7);
+      this.popText(this.viewWidth - 120, 90, 'MAALI!', '#c0192b');
+    }
+    if (this.finishLine) {
+      this.finishLine.x -= speed * dt;
+      if (this.finishLine.x <= this.dog.headPos.x) this.levelComplete(this.params!);
+    }
   }
 
   /** Current width of the visible game area in game pixels. */
@@ -809,6 +819,11 @@ export class GameScene extends Phaser.Scene {
     });
 
     this.addControlButton(458);
+  }
+
+  /** When the finish line enters from the right, so the dog reaches it as the level's duration runs out. */
+  private finishAppearsAt(params: LevelParams): number {
+    return params.duration - (this.viewWidth + 60 - this.dog.headPos.x) / params.speed;
   }
 
   /** Reached the goal of a numbered level. */
