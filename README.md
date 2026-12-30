@@ -54,9 +54,10 @@ finish line at the end to clear it. Level 1 is quick but easy; from there the wo
 faster, enemies come more often and in new kinds (pigeons from level 5,
 seagulls from 12, big dogs from 20), and from level 15 two enemies sometimes
 arrive together. Hearts get rarer and are gone by the last levels, and level
-100 is close to impossible. Each level gives one to three stars: one for
-clearing it, two with at most one hit, three with no hits. Clearing a level
-unlocks the next, and progress is saved in the browser.
+100 is close to impossible. Each level gives up to three stars: one for
+clearing it, one for at most one hit, and one for collecting at least 70% of
+the level's sausages. Clearing a level unlocks the next, and progress is
+saved in the browser.
 
 The numbers for every level come from one function, `levelParams` in
 `src/levels/levelParams.ts`. The difficulty curve was tuned by letting a
@@ -67,6 +68,17 @@ or harder.
 **Loputon peli** is the endless game: it gets faster and busier over about
 three minutes, with new enemies appearing one at a time, and the scenery
 changes from day to sunset to night as you play. Your record is saved.
+
+## Coins and the shop
+
+Everything you collect also earns coins: 1 for a sausage, 2 for a bone and 5
+for a golden sausage. The coins of a run are added to your total when the run
+ends, whether you cleared the level or not, in both modes. In **Kauppa** you
+spend them on things for the dog: hats (cap, party hat, top hat, crown),
+glasses and backpack colours. Tap an item to try it on, then buy it; tap an
+owned item to wear it or take it off. The items are only for looks, so the
+levels stay the same for everyone. Coins and purchases are saved in the
+browser.
 
 ## Running it locally
 

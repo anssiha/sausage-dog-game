@@ -1,3 +1,5 @@
+import { findItem, ITEMS, Outfit, Slot } from './outfit';
+
 const HIGH_SCORE_KEY = 'makkarakoira-high-score';
 
 export function loadHighScore(): number {
@@ -70,4 +72,46 @@ export function highestUnlocked(stars: number[]): number {
     if (s > 0) cleared = i + 1;
   });
   return Math.min(stars.length, cleared + 1);
+}
+
+/** Coins, the things bought with them and what the dog wears. */
+export interface ShopState {
+  coins: number;
+  owned: string[];
+  outfit: Outfit;
+}
+
+const SHOP_KEY = 'makkarakoira-shop';
+
+export function loadShop(): ShopState {
+  const state: ShopState = { coins: 0, owned: [], outfit: {} };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SHOP_KEY) ?? '{}') as Partial<ShopState>;
+    state.coins = Math.max(0, Math.floor(Number(saved.coins) || 0));
+    if (Array.isArray(saved.owned)) state.owned = saved.owned.filter((id) => ITEMS.some((item) => item.id === id));
+    for (const slot of ['hat', 'face', 'pack'] as Slot[]) {
+      const id = saved.outfit?.[slot];
+      const item = findItem(id);
+      if (item && item.slot === slot && state.owned.includes(item.id)) state.outfit[slot] = item.id;
+    }
+  } catch {
+    // Unreadable or unavailable storage counts as an empty shop.
+  }
+  return state;
+}
+
+export function saveShop(state: ShopState): void {
+  try {
+    localStorage.setItem(SHOP_KEY, JSON.stringify(state));
+  } catch {
+    // The coins and purchases are just not kept.
+  }
+}
+
+/** Adds coins and returns the new total. */
+export function addCoins(count: number): number {
+  const state = loadShop();
+  state.coins += count;
+  saveShop(state);
+  return state.coins;
 }

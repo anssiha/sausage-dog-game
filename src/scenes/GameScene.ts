@@ -5,7 +5,7 @@ import { Circle, FlyingDog, FlyInput } from '../entities/FlyingDog';
 import { Scenery } from '../entities/Scenery';
 import { EnemyKind, LEVEL_COUNT, LevelParams, levelParams } from '../levels/levelParams';
 import { describeShareResult, shareScore } from '../share';
-import { ControlMode, loadControlMode, loadHighScore, saveControlMode, saveHighScore, saveLevelStars } from '../storage';
+import { addCoins, ControlMode, loadControlMode, loadHighScore, saveControlMode, saveHighScore, saveLevelStars } from '../storage';
 import { addPillButton, controlLabel, isTouchDevice, showNote } from '../ui';
 
 const START_LIVES = 3;
@@ -29,6 +29,8 @@ const HEART_GAP: [number, number] = [35, 50];
 const HIT_SHRINK = 0.4;
 /** In a level, no new enemies appear for this long before the finish line comes into view. */
 const END_CLEAR_SECONDS = 1;
+/** Share of a level's sausages that earns the collecting star. */
+const COLLECT_STAR_SHARE = 0.7;
 /** After a game ends, input is ignored for this long so the results are readable. */
 const RESTART_DELAY_MS = 1200;
 /** How far, in game pixels, the thumb must move to push the stick fully. */
@@ -94,6 +96,11 @@ export class GameScene extends Phaser.Scene {
   private hits = 0;
   private completed = false;
   private finishLine?: Phaser.GameObjects.Image;
+  /** Coins collected in this run; they are banked when the run ends. */
+  private coins = 0;
+  private sausagesSpawned = 0;
+  private sausagesCollected = 0;
+  private details?: Phaser.GameObjects.Text;
   private controlMode: ControlMode = 'stick';
   private buttons: IconButton[] = [];
   private muteButton?: IconButton;
@@ -139,6 +146,10 @@ export class GameScene extends Phaser.Scene {
     this.hits = 0;
     this.completed = false;
     this.finishLine = undefined;
+    this.coins = 0;
+    this.sausagesSpawned = 0;
+    this.sausagesCollected = 0;
+    this.details = undefined;
     this.banner = undefined;
     this.levelsButton = undefined;
     this.restartPrompt = undefined;
@@ -265,6 +276,7 @@ export class GameScene extends Phaser.Scene {
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
     this.restartPrompt?.setX(w / 2);
+    this.details?.setX(w / 2);
     this.levelsButton?.setX(w / 2);
     this.shareButton?.setX(w / 2);
     this.controlButton?.setX(w / 2);
@@ -520,6 +532,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private spawnPickup(kind: PickupKind, x: number, y: number): void {
+    if (kind === 'sausage' || kind === 'golden') this.sausagesSpawned++;
     const img = this.add.image(x, y, kind).setDepth(8);
     this.pickups.push({ img, kind, baseY: y, phase: Math.random() * 6 });
   }
@@ -581,12 +594,15 @@ export class GameScene extends Phaser.Scene {
       case 'sausage':
         this.dog.grow(1);
         this.score += 10;
+        this.coins += 1;
+        this.sausagesCollected++;
         audio.collect();
         this.popText(x, y, '+10');
         this.burst(x, y, 0xd96a50, 6, 40);
         break;
       case 'bone':
         this.score += 25;
+        this.coins += 2;
         audio.bone();
         this.popText(x, y, '+25');
         this.burst(x, y, 0xffffff, 8, 50);
@@ -594,6 +610,8 @@ export class GameScene extends Phaser.Scene {
       case 'golden':
         this.dog.grow(2);
         this.score += 50;
+        this.coins += 5;
+        this.sausagesCollected++;
         audio.golden();
         this.popText(x, y, '+50', '#8a5a00');
         this.burst(x, y, 0xffd54a, 14, 70);
@@ -778,9 +796,10 @@ export class GameScene extends Phaser.Scene {
     audio.stopRotor();
     audio.gameOver();
     if (this.params) {
-      this.showLevelResult(`Kenttä ${this.params.level}\nEi onnistunut`, 'Yritä uudelleen: välilyönti tai napauta');
+      this.showLevelResult(`Kenttä ${this.params.level}\nEi onnistunut`, [this.bankCoins()], 'Yritä uudelleen: välilyönti tai napauta');
       return;
     }
+    const coinLine = this.bankCoins();
     const score = Math.floor(this.score);
     const isRecord = score > this.highScore;
     if (isRecord) {
@@ -791,7 +810,7 @@ export class GameScene extends Phaser.Scene {
       .text(
         this.viewWidth / 2,
         HEIGHT / 2,
-        `Peli ohi\nPisteet: ${score}\n${isRecord ? 'Uusi ennätys!' : `Ennätys: ${this.highScore}`}`,
+        `Peli ohi\nPisteet: ${score}\n${isRecord ? 'Uusi ennätys!' : `Ennätys: ${this.highScore}`}\n${coinLine}`,
         { fontSize: '36px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE },
       )
       .setOrigin(0.5)
@@ -837,21 +856,34 @@ export class GameScene extends Phaser.Scene {
     audio.stopMusic();
     audio.stopRotor();
     audio.golden();
-    const rating = this.hits === 0 ? 3 : this.hits === 1 ? 2 : 1;
+    // One star each for clearing the level, for at most one hit, and for collecting most sausages.
+    const fewHits = this.hits <= 1;
+    const collectedEnough = this.sausagesSpawned === 0 || this.sausagesCollected / this.sausagesSpawned >= COLLECT_STAR_SHARE;
+    const rating = 1 + (fewHits ? 1 : 0) + (collectedEnough ? 1 : 0);
     saveLevelStars(params.level, LEVEL_COUNT, rating);
-    const stars = '\u2605'.repeat(rating) + '\u2606'.repeat(3 - rating);
+    const star = (earned: boolean): string => (earned ? '\u2605' : '\u2606');
     const last = params.level >= LEVEL_COUNT;
     this.showLevelResult(
-      `Kenttä ${params.level} läpi!\n${stars}${last ? '\nKaikki kentät läpäisty!' : ''}`,
+      `Kenttä ${params.level} läpi!${last ? '\nKaikki kentät läpäisty!' : ''}`,
+      [
+        `${star(true)} Kenttä läpi`,
+        `${star(fewHits)} Enintään yksi osuma`,
+        `${star(collectedEnough)} ${Math.round(COLLECT_STAR_SHARE * 100)} % makkaroista (${this.sausagesCollected}/${this.sausagesSpawned})`,
+        this.bankCoins(),
+      ],
       last ? 'Takaisin kenttiin: välilyönti tai napauta' : 'Seuraava kenttä: välilyönti tai napauta',
     );
     this.burst(this.dog.headPos.x, this.dog.headPos.y, 0xffd54a, 24, 120);
   }
 
   /** The end screen of a numbered level, whether cleared or failed. */
-  private showLevelResult(title: string, prompt: string): void {
+  private showLevelResult(title: string, lines: string[], prompt: string): void {
     this.banner = this.add
-      .text(this.viewWidth / 2, 190, title, { fontSize: '40px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE })
+      .text(this.viewWidth / 2, title.includes('\n') ? 100 : 80, title, { fontSize: '40px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE })
+      .setOrigin(0.5)
+      .setDepth(200);
+    this.details = this.add
+      .text(this.viewWidth / 2, 220, lines.join('\n'), { fontSize: '24px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', lineSpacing: 6, ...TEXT_STROKE })
       .setOrigin(0.5)
       .setDepth(200);
     this.restartPrompt = this.add
@@ -862,6 +894,12 @@ export class GameScene extends Phaser.Scene {
     this.tweens.add({ targets: this.restartPrompt, alpha: 1, delay: RESTART_DELAY_MS, duration: 300 });
     this.levelsButton = addPillButton(this, this.viewWidth / 2, 410, 'Kentät', () => this.scene.start('Levels'));
     this.addControlButton(458);
+  }
+
+  /** Adds this run's coins to the saved total and describes them. */
+  private bankCoins(): string {
+    const total = addCoins(this.coins);
+    return `Kolikoita +${this.coins} (yhteensä ${total})`;
   }
 
   private addControlButton(y: number): void {
@@ -909,7 +947,7 @@ export class GameScene extends Phaser.Scene {
     const hearts = '\u2665'.repeat(Math.max(0, this.lives));
     const cm = Math.round(this.dog.length / 2);
     const middle = this.params ? `Kenttä ${this.params.level}` : `Pisteet: ${Math.floor(this.score)}`;
-    this.hud.setText(`${hearts}   ${middle}   Pituus: ${cm} cm`);
+    this.hud.setText(`${hearts}   ${middle}   Pituus: ${cm} cm   Kolikot: ${this.coins}`);
   }
 
   // ---- Effects ----------------------------------------------------------------

@@ -4,7 +4,7 @@ import { HEIGHT } from '../config';
 import { FlyingDog } from '../entities/FlyingDog';
 import { Scenery } from '../entities/Scenery';
 import { describeShareResult, shareScore } from '../share';
-import { ControlMode, loadControlMode, loadHighScore, saveControlMode } from '../storage';
+import { ControlMode, loadControlMode, loadHighScore, loadShop, saveControlMode } from '../storage';
 import { addPillButton, controlLabel, isTouchDevice, showNote } from '../ui';
 
 const STROKE = { stroke: '#ffffff', strokeThickness: 5 };
@@ -25,6 +25,7 @@ export class MenuScene extends Phaser.Scene {
   private centred: Phaser.GameObjects.Text[] = [];
   private levelsButton!: Phaser.GameObjects.Text;
   private endlessButton!: Phaser.GameObjects.Text;
+  private shopButton!: Phaser.GameObjects.Text;
   private best?: Phaser.GameObjects.Text;
   private shareButton?: Phaser.GameObjects.Text;
   private controlButton?: Phaser.GameObjects.Text;
@@ -72,6 +73,11 @@ export class MenuScene extends Phaser.Scene {
     // The buttons start on release, so the tap that ends a game cannot start another.
     this.levelsButton = addPillButton(this, 0, 496, 'Kentät 1\u2013100', () => this.start('Levels'));
     this.endlessButton = addPillButton(this, 0, 496, 'Loputon peli', () => this.start('Game', { mode: 'endless' }));
+    this.shopButton = addPillButton(this, 0, 496, 'Kauppa', () => this.start('Shop'));
+    this.add
+      .text(16, 36, `Kolikot: ${loadShop().coins}`, { fontSize: '24px', color: '#2b1a0a', fontStyle: 'bold', ...STROKE })
+      .setOrigin(0, 0.5)
+      .setDepth(50);
 
     // Touch devices can choose between the joystick and flying straight to the finger.
     if (isTouchDevice()) {
@@ -120,13 +126,19 @@ export class MenuScene extends Phaser.Scene {
     for (const t of this.centred) t.setX(cx);
     this.best?.setX(this.shareButton ? cx - 110 : cx);
     this.shareButton?.setX(cx + 120);
-    this.levelsButton.setX(cx - 120);
-    this.endlessButton.setX(cx + 120);
+    // The three buttons side by side, centred as a group.
+    const buttons = [this.levelsButton, this.endlessButton, this.shopButton];
+    const gap = 20;
+    let x = cx - (buttons.reduce((sum, b) => sum + b.width, 0) + gap * (buttons.length - 1)) / 2;
+    for (const b of buttons) {
+      b.setX(x + b.width / 2);
+      x += b.width + gap;
+    }
     // Top right corner; the button's width changes with its label.
     if (this.controlButton) this.controlButton.setX(this.scale.width - 16 - this.controlButton.width / 2);
   }
 
-  private start(scene: 'Levels' | 'Game', data?: object): void {
+  private start(scene: 'Levels' | 'Game' | 'Shop', data?: object): void {
     if (this.starting || this.elapsed * 1000 < INPUT_DELAY_MS) return;
     this.starting = true;
     this.scene.start(scene, data);

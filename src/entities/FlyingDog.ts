@@ -1,5 +1,8 @@
 import Phaser from 'phaser';
 import { GROUND_Y } from '../config';
+import { Outfit } from '../outfit';
+import { loadShop } from '../storage';
+import { DEFAULT_PACK_COLOR, drawOutfit, packColor } from './outfitArt';
 
 const SEGMENT_SPACING = 15;
 const START_SEGMENTS = 6;
@@ -49,20 +52,31 @@ export class FlyingDog {
   private earPhase = 0;
   private invulnerableFor = 0;
   private clock = 0;
+  private packColor = DEFAULT_PACK_COLOR;
 
   private readonly body: Phaser.GameObjects.Graphics;
   private readonly rotor: Phaser.GameObjects.Graphics;
   private readonly head: Phaser.GameObjects.Graphics;
   private readonly ear: Phaser.GameObjects.Graphics;
+  private readonly outfitGfx: Phaser.GameObjects.Graphics;
 
   constructor(scene: Phaser.Scene, x: number, y: number) {
     this.body = scene.add.graphics().setDepth(10);
     this.rotor = scene.add.graphics().setDepth(12);
     this.head = scene.add.graphics().setDepth(11);
     this.ear = scene.add.graphics().setDepth(12);
+    this.outfitGfx = scene.add.graphics().setDepth(13);
     this.drawHead();
     this.drawEar();
+    this.setOutfit(loadShop().outfit);
     this.reset(x, y);
+  }
+
+  /** Changes the hat, glasses and backpack colour. */
+  setOutfit(outfit: Outfit): void {
+    this.packColor = packColor(outfit.pack);
+    this.outfitGfx.clear();
+    drawOutfit(this.outfitGfx, outfit);
   }
 
   reset(x: number, y: number): void {
@@ -165,7 +179,7 @@ export class FlyingDog {
   private draw(): void {
     const blink = this.invulnerable && Math.floor(this.clock * 14) % 2 === 0;
     const alpha = blink ? 0.3 : 1;
-    for (const g of [this.body, this.rotor, this.head, this.ear]) g.setAlpha(alpha);
+    for (const g of [this.body, this.rotor, this.head, this.ear, this.outfitGfx]) g.setAlpha(alpha);
 
     const segs = this.segments;
     const n = segs.length;
@@ -213,7 +227,7 @@ export class FlyingDog {
     const pack = segs[Math.min(2, n - 1)];
     const r = this.rotor;
     r.clear();
-    r.fillStyle(0xc0392b, 1);
+    r.fillStyle(this.packColor, 1);
     r.fillRoundedRect(pack.x - 8, pack.y - 20, 16, 14, 3);
     r.lineStyle(3, 0x333333, 1);
     r.beginPath();
@@ -230,6 +244,7 @@ export class FlyingDog {
     const head = segs[0];
     const tilt = Phaser.Math.Clamp(this.vy / MAX_SPEED, -1, 1) * 0.45;
     this.head.setPosition(head.x, head.y).setRotation(tilt);
+    this.outfitGfx.setPosition(head.x, head.y).setRotation(tilt);
     this.ear.setPosition(head.x - 3, head.y - 7).setRotation(tilt + 0.35 + Math.sin(this.earPhase) * 0.45);
   }
 
