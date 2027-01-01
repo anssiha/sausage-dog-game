@@ -86,10 +86,12 @@ export class GameScene extends Phaser.Scene {
 
   private hud!: Phaser.GameObjects.Text;
   private banner?: Phaser.GameObjects.Text;
-  private restartPrompt?: Phaser.GameObjects.Text;
+  /** The button that continues after a level or game; it appears once input is accepted again. */
+  private proceedButton?: Phaser.GameObjects.Text;
   private shareButton?: Phaser.GameObjects.Text;
   private controlButton?: Phaser.GameObjects.Text;
-  private levelsButton?: Phaser.GameObjects.Text;
+  /** Leaves for the level list (levels) or the title screen (endless). */
+  private exitButton?: Phaser.GameObjects.Text;
   private progressGfx!: Phaser.GameObjects.Graphics;
   /** Set when playing a numbered level; undefined in the endless game. */
   private params?: LevelParams;
@@ -124,7 +126,6 @@ export class GameScene extends Phaser.Scene {
   private over = false;
   private overAt = 0;
   private highScore = 0;
-  private pointerPressed = false;
 
   constructor() {
     super('Game');
@@ -151,13 +152,12 @@ export class GameScene extends Phaser.Scene {
     this.sausagesCollected = 0;
     this.details = undefined;
     this.banner = undefined;
-    this.levelsButton = undefined;
-    this.restartPrompt = undefined;
+    this.exitButton = undefined;
+    this.proceedButton = undefined;
     this.shareButton = undefined;
     this.controlButton = undefined;
     this.controlMode = loadControlMode();
     this.highScore = loadHighScore();
-    this.pointerPressed = false;
     this.buttons = [];
     this.pauseObjects = [];
     this.paused = false;
@@ -173,7 +173,6 @@ export class GameScene extends Phaser.Scene {
       if (button) button.tap();
       else if (this.paused) this.setPaused(false);
       else {
-        this.pointerPressed = true;
         // Touch steers with a floating joystick that appears under the thumb,
         // so the finger does not cover the dog.
         if (pointer.wasTouch && this.controlMode === 'stick' && !this.over) this.stick = { pointer, x: pointer.x, y: pointer.y };
@@ -275,9 +274,9 @@ export class GameScene extends Phaser.Scene {
     this.scenery.resize();
     this.dog.maxX = Math.max(400, w - 200);
     this.banner?.setX(w / 2);
-    this.restartPrompt?.setX(w / 2);
+    this.proceedButton?.setX(w / 2);
     this.details?.setX(w / 2);
-    this.levelsButton?.setX(w / 2);
+    this.exitButton?.setX(w / 2);
     this.shareButton?.setX(w / 2);
     this.controlButton?.setX(w / 2);
     for (const o of this.pauseObjects) {
@@ -388,7 +387,6 @@ export class GameScene extends Phaser.Scene {
     if (this.over || paused === this.paused) return;
     this.paused = paused;
     audio.setPaused(paused);
-    this.pointerPressed = false;
     if (paused) {
       this.stick = undefined;
       this.stickGfx.clear();
@@ -790,13 +788,11 @@ export class GameScene extends Phaser.Scene {
     this.overAt = this.time.now;
     this.stick = undefined;
     this.stickGfx.clear();
-    // A tap made while playing must not count as a tap to restart.
-    this.pointerPressed = false;
     audio.stopMusic();
     audio.stopRotor();
     audio.gameOver();
     if (this.params) {
-      this.showLevelResult(`Kenttä ${this.params.level}\nEi onnistunut`, [this.bankCoins()], 'Yritä uudelleen: välilyönti tai napauta');
+      this.showLevelResult(`Kenttä ${this.params.level}\nEi onnistunut`, [this.bankCoins()], 'Yritä uudelleen');
       return;
     }
     const coinLine = this.bankCoins();
@@ -817,27 +813,28 @@ export class GameScene extends Phaser.Scene {
       .setDepth(200);
     this.banner.setY(HEIGHT / 2 - 70);
 
-    // The restart prompt appears once restarting is possible.
-    this.restartPrompt = this.add
-      .text(this.viewWidth / 2, 330, 'Paina välilyöntiä tai napauta', {
-        fontSize: '30px',
-        color: '#2b1a0a',
-        fontStyle: 'bold',
-        ...TEXT_STROKE,
-      })
-      .setOrigin(0.5)
-      .setDepth(200)
-      .setAlpha(0);
-    this.tweens.add({ targets: this.restartPrompt, alpha: 1, delay: RESTART_DELAY_MS, duration: 300 });
-
-    this.shareButton = addPillButton(this, this.viewWidth / 2, 410, 'Jaa tulos', () => {
+    this.addProceedButton(322, 'Pelaa uudelleen');
+    this.shareButton = addPillButton(this, this.viewWidth / 2, 374, 'Jaa tulos', () => {
       void shareScore(score, isRecord).then((result) => {
         const note = describeShareResult(result);
-        if (note) showNote(this, this.viewWidth / 2, 506, note);
+        if (note) showNote(this, this.viewWidth / 2, 510, note);
       });
     });
+    this.exitButton = addPillButton(this, this.viewWidth / 2, 426, 'Valikko', () => this.scene.start('Menu'));
+    this.addControlButton(478);
+  }
 
-    this.addControlButton(458);
+  /**
+   * The button that starts the next game. It appears after a short delay, so a
+   * tap still on its way from the crash or the goal cannot press it; a plain
+   * tap elsewhere on the screen does nothing.
+   */
+  private addProceedButton(y: number, label: string): void {
+    // Players with a keyboard are told about the space bar as well.
+    const text = isTouchDevice() ? label : `${label} (välilyönti)`;
+    this.time.delayedCall(RESTART_DELAY_MS, () => {
+      if (this.over) this.proceedButton = addPillButton(this, this.viewWidth / 2, y, text, () => this.proceed());
+    });
   }
 
   /** When the finish line enters from the right, so the dog reaches it as the level's duration runs out. */
@@ -852,7 +849,6 @@ export class GameScene extends Phaser.Scene {
     this.overAt = this.time.now;
     this.stick = undefined;
     this.stickGfx.clear();
-    this.pointerPressed = false;
     audio.stopMusic();
     audio.stopRotor();
     audio.golden();
@@ -871,13 +867,13 @@ export class GameScene extends Phaser.Scene {
         `${star(collectedEnough)} ${Math.round(COLLECT_STAR_SHARE * 100)} % makkaroista (${this.sausagesCollected}/${this.sausagesSpawned})`,
         this.bankCoins(),
       ],
-      last ? 'Takaisin kenttiin: välilyönti tai napauta' : 'Seuraava kenttä: välilyönti tai napauta',
+      last ? 'Takaisin kenttiin' : 'Seuraava kenttä',
     );
     this.burst(this.dog.headPos.x, this.dog.headPos.y, 0xffd54a, 24, 120);
   }
 
   /** The end screen of a numbered level, whether cleared or failed. */
-  private showLevelResult(title: string, lines: string[], prompt: string): void {
+  private showLevelResult(title: string, lines: string[], proceedLabel: string): void {
     this.banner = this.add
       .text(this.viewWidth / 2, title.includes('\n') ? 100 : 80, title, { fontSize: '40px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', ...TEXT_STROKE })
       .setOrigin(0.5)
@@ -886,14 +882,9 @@ export class GameScene extends Phaser.Scene {
       .text(this.viewWidth / 2, 220, lines.join('\n'), { fontSize: '24px', color: '#2b1a0a', fontStyle: 'bold', align: 'center', lineSpacing: 6, ...TEXT_STROKE })
       .setOrigin(0.5)
       .setDepth(200);
-    this.restartPrompt = this.add
-      .text(this.viewWidth / 2, 340, prompt, { fontSize: '28px', color: '#2b1a0a', fontStyle: 'bold', ...TEXT_STROKE })
-      .setOrigin(0.5)
-      .setDepth(200)
-      .setAlpha(0);
-    this.tweens.add({ targets: this.restartPrompt, alpha: 1, delay: RESTART_DELAY_MS, duration: 300 });
-    this.levelsButton = addPillButton(this, this.viewWidth / 2, 410, 'Kentät', () => this.scene.start('Levels'));
-    this.addControlButton(458);
+    this.addProceedButton(334, proceedLabel);
+    this.exitButton = addPillButton(this, this.viewWidth / 2, 392, 'Kentät', () => this.scene.start('Levels'));
+    this.addControlButton(450);
   }
 
   /** Adds this run's coins to the saved total and describes them. */
@@ -934,13 +925,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateGameOver(): void {
-    // Read (and so clear) all input every frame, but only act on it once the
-    // delay is over: taps and key presses made during the crash are ignored.
-    const tapped = this.pointerPressed;
-    this.pointerPressed = false;
+    // Space and Enter continue, but only once the delay is over: key presses
+    // made during the crash are ignored. Touch uses the button instead.
     const key = Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || Phaser.Input.Keyboard.JustDown(this.keys.ENTER);
     if (this.time.now - this.overAt < RESTART_DELAY_MS) return;
-    if (tapped || key) this.proceed();
+    if (key) this.proceed();
   }
 
   private updateHud(): void {

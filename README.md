@@ -26,7 +26,7 @@ The game text is in Finnish.
 | Mouse: press and drag | The dog flies towards the pointer |
 | `P` or `Esc` | Pause (also tap the pause button) |
 | `M` | Sound on/off |
-| Space, Enter or tap | Open the level list from the title screen, and continue after a level or game over |
+| Space or Enter | Open the level list from the title screen, and continue after a level or game over (on screen there are buttons for this too) |
 
 **Collect**
 

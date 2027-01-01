@@ -21,8 +21,17 @@ export function addPillButton(
     .setScrollFactor(0)
     .setInteractive({ useHandCursor: true });
   // On release rather than on press: browsers only allow sharing and
-  // clipboard access in response to a completed tap.
-  button.on('pointerup', onTap);
+  // clipboard access in response to a completed tap. The press must have
+  // begun on the button too, so a finger that was already down (say, still
+  // steering the dog) cannot trigger it by lifting.
+  let pressed = false;
+  button.on('pointerdown', () => (pressed = true));
+  button.on('pointerout', () => (pressed = false));
+  button.on('pointerup', () => {
+    if (!pressed) return;
+    pressed = false;
+    onTap();
+  });
   return button;
 }
 
